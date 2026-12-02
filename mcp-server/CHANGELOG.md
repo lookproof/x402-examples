@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-02)
 
 Payment safety (x402 mode; API-key mode is unchanged):
 
@@ -9,7 +9,7 @@ Payment safety (x402 mode; API-key mode is unchanged):
 - No double payment: every signed authorization is written to a journal (`X402_PENDING_FILE`, default `~/.local/state/lookproof-mcp/pending-payments.json`) before it is sent and removed once the API confirms it. A payment with an unknown outcome (timeout, lost response) blocks new payments, also after a restart, until it has expired and the USDC contract on Base (`BASE_RPC_URL`, default `https://mainnet.base.org`) says whether it was used. A retry of a call that was paid pays nothing, and two identical calls at the same time pay once. A pasted record (`spf_parse`, `dmarc_parse`) is kept in the journal only as a hash.
 - If the API declares the `payment-identifier` extension, each payment carries an id that stays the same across attempts at the same call.
 
-## 0.2.1 (unreleased)
+## 0.2.1 (2026-11-21)
 
 - Registry and README describe the free API key and the hosted server first: `server.json` has a new title and description ("Free API key or pay-per-call (x402)") and lists the hosted server at `https://api.lookproof.dev/mcp` under `remotes` (Streamable HTTP, optional `Authorization` header). The README's first paragraph names the free key and the hosted server before x402.
 - New tool descriptions: each says when to pick the tool, what it returns and gives an example question; overlapping tools name each other (`dmarc` and `spoofable`, `spf` and `spf_flatten`, `mx` and `mail_provider`, `tlsrpt` and `mta_sts`). The same texts as the hosted server (`api.lookproof.dev/mcp`). Tool names, parameters and results are unchanged.
