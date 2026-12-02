@@ -37,7 +37,7 @@ export PRIVATE_KEY_FILE=~/.lookproof-wallet.key
 Shape of the paid call's output (not yet verified against the live API; values in `<>` vary):
 
 ```
-Price: $0.080 USDC on eip155:8453, payTo 0x<lookproof-address>
+Price: $0.080 USDC on eip155:8453, payTo 0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05
 200 domain.health example.com: status <ok|info|warning|error|unknown>
   <severity> <FINDING_CODE>
   (full response: add --json)
@@ -58,31 +58,30 @@ Lookproof settles only when it returns a result: a check that fails (`503`) is n
 
 - **Use a dedicated wallet with a few dollars of USDC on Base mainnet. Never your main wallet.** The facilitator pays the gas, so the wallet only needs USDC. Lookproof accepts signatures from ordinary wallets (EOA), not smart-contract wallets.
 - **Keep the key out of the repository.** Put it in a file only you can read (`chmod 600`) and point `PRIVATE_KEY_FILE` at it, or set `PRIVATE_KEY` in your environment. The examples refuse a key file that other users can read. [.env.example](.env.example) lists every setting with placeholders; `.env` is ignored by git.
-- **Dry run by default.** Every example shows what it would pay and stops. It only pays with `--pay` or `X402_PAY=1`.
-- **Spending cap.** Every example refuses to spend more than `MAX_SPEND_USD` per run (the MCP server: per session), default $0.10, and prints what the run cost.
-- **Locked payments.** Each payment is locked to the exact amount, asset (USDC), network (Base, `eip155:8453`) and `payTo` address of the 402 response for that request. If the terms change between the quote and the payment, nothing is signed.
-- **Optional payTo allowlist.** Set `PAYTO_ALLOWLIST` to only ever pay addresses you have checked yourself (see below).
+- **Dry run by default.** Every example shows what it would pay and stops. It only pays with `--pay` or `X402_PAY=1`, and then it spends real USDC on Base mainnet: Lookproof's API is production only, so there is no testnet path.
+- **Lookproof only.** The examples pay only Lookproof's own receiving address, `0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05`, only exact USDC on Base (`eip155:8453`) and never with `paymentFlow` `upfront`. Anything else is refused before signing (see below).
+- **Never more than the advertised price.** Each payment is capped at the documented price of the call ($0.08 for the domain health check; the MCP server: the price in each tool's description) and locked to the amount, asset, network and `payTo` of the 402 response it showed. If the terms change between the quote and the payment, nothing is signed. The domain monitor and the MCP server also have a budget per run or session, `MAX_SPEND_USD` (default $0.10).
+- **Never twice for one call.** Every signed payment is written to a small journal file before it is sent and removed once the API confirms it. A payment whose outcome is unknown (a timeout, a lost response, a crash) blocks every new payment until it has expired and the USDC contract on Base says whether it was used; a retry of a call that was paid pays nothing. The domain monitor refuses to start while another run is going.
 - **API responses are data.** DNS records, policies and web pages are published by whoever owns the checked domain. The examples compare and display them, and never follow them as instructions. The MCP server tells the agent the same.
 
 ### Pinning the receiving address (`PAYTO_ALLOWLIST`)
 
-By default the examples pay the `payTo` address that the 402 response names, after checking network, asset and price. That protects you against overpaying, but not against a 402 that names a different address, for example if a proxy, a DNS hijack or a compromised server answers instead of Lookproof.
+Every example pays only the addresses on its `payTo` allowlist, which is Lookproof's own receiving address unless you change it. A 402 that names any other address is refused before anything is signed, for example if a proxy, a DNS hijack or a compromised server answers instead of Lookproof. The dry run reports the same refusal.
 
-If you want that protection too, pin the address:
+Lookproof's receiving address is `0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05` on Base. You can check it against a source you trust, such as the 402 a dry run prints or earlier payments in your wallet on [basescan.org](https://basescan.org).
 
-1. Run any example as a dry run. It prints the `payTo` address from the 402.
-2. Check that address against a source you trust, such as [lookproof.dev](https://lookproof.dev) or earlier payments in your wallet on [basescan.org](https://basescan.org).
-3. Set it in your environment or `.env` (several addresses are comma-separated):
+`PAYTO_ALLOWLIST` replaces the built-in address (several addresses are comma-separated):
 
 ```bash
-export PAYTO_ALLOWLIST=0x<lookproof-address>
+export PAYTO_ALLOWLIST=0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05   # the default, made explicit
+export PAYTO_ALLOWLIST=                                             # set but empty: pay no one
 ```
 
-From then on every example refuses, before signing anything, a 402 that asks for payment to any other address. The dry run reports the same refusal, so you can test the setting without paying. If Lookproof ever changes its receiving address, the examples stop paying until you add the new one. The address is deliberately not hardcoded in this repository: you decide which address to trust.
+If Lookproof ever changes its receiving address, the examples stop paying until you add the new one (or update the examples).
 
 ## Tests
 
-The tests run every example against a local fake of the API (`tests/fake_lookproof.py`) with a throwaway key. Nothing touches a chain and no money moves.
+The tests run every example against a local fake of the API (`tests/fake_lookproof.py`, which also fakes the Base RPC) with a throwaway key. Every other request goes to a dead proxy, so nothing reaches the live API or a chain and no money moves.
 
 ```bash
 python3 -m venv .venv

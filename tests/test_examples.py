@@ -24,21 +24,26 @@ import fake_lookproof  # noqa: E402
 from lookproof_mcp import __version__ as MCP_VERSION  # noqa: E402  (only __init__, no dependencies)
 
 ROOT = Path(__file__).resolve().parent.parent
+OFFLINE = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "NO_PROXY": "127.0.0.1",
+           "NODE_USE_ENV_PROXY": "1"}
 OTHER_PAY_TO = "0x1111111111111111111111111111111111111111"
 
 
 @pytest.fixture()
-def api(monkeypatch):
-    for k in ("FAKE_PRICE_FACTOR", "FAKE_PAY_TO", "FAKE_SWITCH_PAY_TO", "FAKE_STATUS", "FAKE_DATA_FILE",
-              "X402_PAY", "PRIVATE_KEY", "PRIVATE_KEY_FILE", "MAX_SPEND_USD", "DOMAINS", "DOMAINS_FILE",
-              "PAYTO_ALLOWLIST", "STATE_FILE", "ALERT_ON", "DELIVERY", "LOOKPROOF_API_KEY", "FAKE_API_KEY",
-              "FAKE_CREDITS"):
+def api(monkeypatch, tmp_path):
+    for k in [k for k in os.environ if k.startswith("FAKE_")] + [
+            "X402_PAY", "PRIVATE_KEY", "PRIVATE_KEY_FILE", "MAX_SPEND_USD", "DOMAINS", "DOMAINS_FILE",
+            "PAYTO_ALLOWLIST", "STATE_FILE", "ALERT_ON", "DELIVERY", "LOOKPROOF_API_KEY"]:
         monkeypatch.delenv(k, raising=False)
     fake_lookproof.reset()
     server = fake_lookproof.serve(0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
     monkeypatch.setenv("LOOKPROOF_API_URL", url)
+    monkeypatch.setenv("BASE_RPC_URL", url + "/rpc")  # the fake Base RPC
+    monkeypatch.setenv("X402_PENDING_FILE", str(tmp_path / "pending.json"))  # payment journal
+    for k, v in OFFLINE.items():  # anything not sent to the fake goes to a dead proxy
+        monkeypatch.setenv(k, v)
     yield url
     server.shutdown()
 
@@ -89,10 +94,11 @@ def test_quickstart_pays_with_env(api, key):
     assert len(fake_lookproof.paid_log) == 1
 
 
-def test_quickstart_refuses_above_cap(api, key):
-    r = run(QS, "--pay", env={"MAX_SPEND_USD": "0.05"})
+def test_quickstart_refuses_above_the_advertised_price(api, key, monkeypatch):
+    monkeypatch.setenv("FAKE_PRICE_FACTOR", "1.25")  # $0.10, which the old default cap allowed
+    r = run(QS, "--pay")
     assert r.returncode == 1
-    assert "exceeds MAX_SPEND_USD" in r.stderr
+    assert "more than the advertised $0.080" in r.stderr
     assert fake_lookproof.paid_log == []
 
 
@@ -145,7 +151,8 @@ def health_data(**changes) -> dict:
 
 
 @pytest.fixture()
-def monitor():
+def monitor(monkeypatch):
+    monkeypatch.syspath_prepend(str(MON.parent))  # monitor.py imports x402_guard.py from its own folder
     return load_module(MON, "monitor")
 
 
@@ -385,14 +392,14 @@ def test_endpoints_doc_has_no_em_dashes():
 
 # --- PAYTO_ALLOWLIST ----------------------------------------------------------
 
-FAKE_PAY_TO = "0x000000000000000000000000000000000000dEaD"
+FAKE_PAY_TO = fake_lookproof.LOOKPROOF_PAY_TO  # the fake quotes Lookproof's own address, like the live API
 
 
 def test_quickstart_payto_allowlist(api, key):
     r = run(QS, "--pay", env={"PAYTO_ALLOWLIST": f"{OTHER_PAY_TO}, {FAKE_PAY_TO.lower()}"})
     assert r.returncode == 0, r.stderr
     r = run(QS, env={"PAYTO_ALLOWLIST": OTHER_PAY_TO})
-    assert r.returncode == 1 and "is not in PAYTO_ALLOWLIST" in r.stderr
+    assert r.returncode == 1 and "is not in the allowlist" in r.stderr
     r = run(QS, "--pay", env={"PAYTO_ALLOWLIST": "0x123"})
     assert r.returncode == 1 and "not an address" in r.stderr
     assert len(fake_lookproof.paid_log) == 1
@@ -404,14 +411,14 @@ def test_typescript_payto_allowlist(api, key):
     ts = ROOT / "quickstart/typescript"
     r = subprocess.run(["node", "quickstart.ts", "--pay"], cwd=ts, capture_output=True, text=True, timeout=60,
                        env={**os.environ, "PAYTO_ALLOWLIST": OTHER_PAY_TO})
-    assert r.returncode == 1 and "is not in PAYTO_ALLOWLIST" in r.stderr
+    assert r.returncode == 1 and "is not in the allowlist" in r.stderr
     assert fake_lookproof.paid_log == []
 
 
 def test_monitor_payto_allowlist(api, key, tmp_path):
     env = {"DOMAINS": "example.com", "STATE_FILE": str(tmp_path / "s.json"), "PAYTO_ALLOWLIST": OTHER_PAY_TO}
     r = run(MON, "--pay", env=env)
-    assert r.returncode == 1 and "is not in PAYTO_ALLOWLIST" in r.stderr
+    assert r.returncode == 1 and "is not in the allowlist" in r.stderr
     assert fake_lookproof.paid_log == []
 
 

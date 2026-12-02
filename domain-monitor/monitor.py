@@ -2,7 +2,9 @@
 and alert when SPF, DKIM, DMARC or MTA-STS changes or gets weaker.
 
 Dry run by default: shows the domains, the price per check and the cost per run, then stops.
-Pass --pay (or X402_PAY=1) to check. Made for cron: one run checks every domain once, keeps the
+Pass --pay (or X402_PAY=1) to check; that spends real USDC on Base mainnet. Every payment goes only to
+Lookproof's own address, at most the advertised $0.08, and never twice for one check (x402_guard.py,
+which ships next to this file). Only one run at a time: a second run refuses to start. Made for cron: one run checks every domain once, keeps the
 latest result per domain in a state file and alerts only on a difference from the previous run.
 
 Usage:
@@ -21,32 +23,37 @@ import ssl
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
 
 import httpx
 from eth_account import Account
-from x402 import x402Client
 from x402.http import decode_payment_required_header, decode_payment_response_header
 from x402.http.clients import x402HttpxClient
 from x402.mechanisms.evm import EthAccountSigner
-from x402.mechanisms.evm.exact.register import register_exact_evm_client
 from x402.schemas.errors import NoMatchingRequirementsError
+
+from x402_guard import AlreadyPaid, PaymentBlocked, PendingPayments, allowlist_from_env, guarded_client, refusal
+
+try:
+    import fcntl  # POSIX: one run at a time
+except ImportError:  # Windows: no run lock; the payment journal still prevents double payment
+    fcntl = None
 
 HERE = Path(__file__).resolve().parent
 API = os.getenv("LOOKPROOF_API_URL", "https://api.lookproof.dev").rstrip("/")
 PATH = "/v1/domain/health"
-EXPECTED_PRICE = 0.08  # documented price of /v1/domain/health; a higher quote is refused
-MAX_SPEND = float(os.getenv("MAX_SPEND_USD") or "0.10")
+PRICE = 80000  # the advertised price of /v1/domain/health in USDC atomic units ($0.08): never pay more
+MAX_SPEND = float(os.getenv("MAX_SPEND_USD") or "0.10")  # budget per run
 PAY = "--pay" in sys.argv or os.getenv("X402_PAY") == "1"
 STATE_FILE = Path(os.path.expanduser(os.getenv("STATE_FILE") or HERE / ".monitor-state.json"))
+PENDING = os.getenv("X402_PENDING_FILE") or str(HERE / ".x402-pending.json")
 ALERT_ON = (os.getenv("ALERT_ON") or "change").strip().lower()  # change | weaker
 DELIVERY = [d.strip().lower() for d in (os.getenv("DELIVERY") or "stdout").split(",") if d.strip()]
 MAX_DOMAINS = 50
 PAUSE_S = 1.0  # stay well inside the API's 60 requests/minute per IP
 
-BASE_MAINNET = "eip155:8453"
-USDC_ON_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
 
 
@@ -94,13 +101,29 @@ def load_private_key() -> str:
     return key
 
 
-def payto_allowlist() -> set[str]:
-    """Optional PAYTO_ALLOWLIST: comma-separated addresses the script may pay. Empty = any payTo."""
-    entries = [a.strip() for a in (os.getenv("PAYTO_ALLOWLIST") or "").split(",") if a.strip()]
-    bad = [a for a in entries if not re.fullmatch(r"0x[0-9a-fA-F]{40}", a)]
-    if bad:
-        stop(f"PAYTO_ALLOWLIST has an entry that is not an address: {bad[0]!r}")
-    return {a.lower() for a in entries}
+def payto_allowlist() -> frozenset[str]:
+    """Lookproof's own address, unless PAYTO_ALLOWLIST replaces it (set but empty: pay no one)."""
+    try:
+        return allowlist_from_env(os.getenv("PAYTO_ALLOWLIST"))
+    except ValueError as e:
+        stop(str(e))
+
+
+@contextmanager
+def run_lock():
+    """Only one paying run at a time: overlapping cron runs would each pay for the same domains."""
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(str(STATE_FILE) + ".lock", "a") as lock:
+        if fcntl:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                stop(f"Not paid: another monitor run is in progress (lock {lock.name}). Nothing was checked.")
+        try:
+            yield
+        finally:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 # --- Posture: the parts of a result that are compared between runs ----------
@@ -326,52 +349,84 @@ def deliver(subject: str, text: str) -> bool:
 
 # --- Paying ---------------------------------------------------------------
 
-async def quote(http: httpx.AsyncClient, domain: str):
+class Refused(Exception):
+    """The 402 offers nothing this monitor would sign."""
+
+
+async def quote(http: httpx.AsyncClient, domain: str, allowlist: frozenset[str]):
     r = await http.get(API + PATH, params={"domain": domain})
     if r.status_code != 402 or "PAYMENT-REQUIRED" not in r.headers:
         raise RuntimeError(f"expected 402, got HTTP {r.status_code}")
-    for req in decode_payment_required_header(r.headers["PAYMENT-REQUIRED"]).accepts:
-        if req.scheme == "exact" and req.network == BASE_MAINNET and req.asset.lower() == USDC_ON_BASE:
-            return req
-    raise RuntimeError("the 402 offers no USDC payment on Base mainnet")
+    accepts = decode_payment_required_header(r.headers["PAYMENT-REQUIRED"]).accepts
+    reasons = [refusal(req, PRICE, allowlist) for req in accepts]
+    if None not in reasons:
+        raise Refused(reasons[0] if reasons else "the 402 offers no payment option")
+    return accepts[reasons.index(None)]
 
 
-async def pay_and_check(domain: str, q, signer) -> tuple[dict, str | None]:
-    """Pay exactly the quote (amount, asset, network, payTo locked) and return the result and tx hash."""
-    client = x402Client().set_spend_controls({"max_amount_per_payment": f"${int(q.amount) / 1e6:.6f}"})
-    client.register_policy(lambda version, reqs: [
-        r for r in reqs if r.amount == q.amount and r.network == q.network
-        and r.asset.lower() == q.asset.lower() and r.pay_to.lower() == q.pay_to.lower()])
-    register_exact_evm_client(client, signer)
-    async with x402HttpxClient(client, timeout=60) as http:
-        r = await http.get(API + PATH, params={"domain": domain})
-    receipt = r.headers.get("PAYMENT-RESPONSE")
-    tx = decode_payment_response_header(receipt).transaction if receipt else None
-    if r.status_code != 200:
-        raise RuntimeError(f"HTTP {r.status_code}" + (f" (settled, tx {tx})" if tx else ""))
-    return r.json(), tx
+class UnknownOutcome(Exception):
+    """A payment was signed, and it is not known whether it settled."""
+
+
+class PaidUnreadable(Exception):
+    """The payment settled, but the result could not be read."""
+
+
+async def pay_and_check(domain: str, q, signer, pending: PendingPayments, allowlist: frozenset[str]) -> tuple[dict, str]:
+    """Pay exactly the quote (amount, asset, network, payTo locked, at most PRICE), journaled, and return the
+    result and tx hash. Raises PaymentBlocked (nothing signed), UnknownOutcome or another error (nothing paid)."""
+    entry, notes = pending.begin(f"GET {PATH}?domain={domain}")
+    for note in notes:
+        print(note, file=sys.stderr)
+    r, settled = None, False
+    try:
+        async with x402HttpxClient(guarded_client(signer, PRICE, pending, entry, quote=q, allowlist=allowlist),
+                                   timeout=60) as http:
+            r = await http.get(API + PATH, params={"domain": domain})
+        receipt = r.headers.get("PAYMENT-RESPONSE")
+        settled = r.status_code == 200 and bool(receipt) and decode_payment_response_header(receipt).success
+        result = r.json() if settled else None
+    except Exception as e:
+        if pending.finish(entry, settled):
+            raise UnknownOutcome(f"{type(e).__name__}: {e}") from None
+        if settled:  # paid, but the body could not be read
+            raise PaidUnreadable(f"paid (tx {decode_payment_response_header(receipt).transaction}), "
+                                 f"but the result could not be read: {type(e).__name__}") from None
+        if isinstance(e, NoMatchingRequirementsError) or isinstance(e.__cause__, NoMatchingRequirementsError):
+            raise RuntimeError("not paid, payment terms changed since the quote") from None
+        raise
+    if pending.finish(entry, settled):
+        raise UnknownOutcome(f"HTTP {r.status_code}")
+    if not settled:
+        raise RuntimeError(f"not paid, HTTP {r.status_code}")
+    return result, decode_payment_response_header(receipt).transaction
 
 
 async def run(domains: list[str]) -> int:
+    allow = payto_allowlist()
     async with httpx.AsyncClient(timeout=30) as http:
-        first = await quote(http, domains[0])
+        try:
+            first = await quote(http, domains[0], allow)
+        except Refused as e:
+            stop(f"Not paying: {e}.")
     price = int(first.amount) / 1e6
     total = price * len(domains)
     print(f"{len(domains)} domains x ${price:.3f} = ${total:.3f} per run "
           f"(${total * 30:.2f} per 30 days if run daily). USDC on {first.network}, payTo {first.pay_to}")
-    allow = payto_allowlist()
-    if allow and first.pay_to.lower() not in allow:
-        stop(f"payTo {first.pay_to} is not in PAYTO_ALLOWLIST. Not paying.")
     if not PAY:
-        print("Dry run: nothing paid. Re-run with --pay (or X402_PAY=1) to check the domains.")
+        print("Dry run: nothing paid. Re-run with --pay (or X402_PAY=1) to check the domains "
+              "(real USDC on Base mainnet).")
         return 0
-    if price > EXPECTED_PRICE + 1e-9:
-        stop(f"Quoted ${price:.3f}, more than the documented ${EXPECTED_PRICE:.3f}. Not paying.")
     if total > MAX_SPEND + 1e-9:
         stop(f"This run would cost ${total:.3f}, more than MAX_SPEND_USD={MAX_SPEND:g}. "
              f"Raise MAX_SPEND_USD to at least {total:.2f} or check fewer domains.")
-
     signer = EthAccountSigner(Account.from_key(load_private_key()))
+    with run_lock():
+        return await paid_run(domains, signer, allow)
+
+
+async def paid_run(domains: list[str], signer, allow: frozenset[str]) -> int:
+    pending = PendingPayments(PENDING)
     state = load_state()
     events, failures, spent, txs, compared = [], [], 0.0, [], 0
     for i, domain in enumerate(domains):
@@ -379,29 +434,38 @@ async def run(domains: list[str]) -> int:
             time.sleep(PAUSE_S)
         try:
             async with httpx.AsyncClient(timeout=30) as http:
-                q = await quote(http, domain)
+                q = await quote(http, domain, allow)
         except Exception as e:
             failures.append(f"{domain}: not checked, {clean(e)}")
             continue
         p = int(q.amount) / 1e6
-        if allow and q.pay_to.lower() not in allow:
-            failures.append(f"{domain}: not checked, payTo {q.pay_to} is not in PAYTO_ALLOWLIST")
-            continue
-        if p > EXPECTED_PRICE + 1e-9 or spent + p > MAX_SPEND + 1e-9:
-            failures.append(f"{domain}: not checked, would exceed the price or MAX_SPEND_USD")
+        if spent + p > MAX_SPEND + 1e-9:
+            failures.append(f"{domain}: not checked, would exceed MAX_SPEND_USD")
             continue
         spent += p  # counted before paying: a failure after signing may still have been paid
         try:
-            result, tx = await pay_and_check(domain, q, signer)
-        except Exception as e:
-            if isinstance(e, NoMatchingRequirementsError) or isinstance(e.__cause__, NoMatchingRequirementsError):
-                spent -= p  # refused before anything was signed
-                failures.append(f"{domain}: not paid, payment terms changed since the quote")
-            else:
-                failures.append(f"{domain}: possibly paid ${p:.3f}, no result ({clean(e)})")
+            result, tx = await pay_and_check(domain, q, signer, pending, allow)
+        except AlreadyPaid as e:  # an earlier run paid for this domain, and its result was lost
+            failures.append(f"{domain}: not checked, {e}")
+            spent -= p
             continue
-        if tx:
-            txs.append(tx)
+        except PaymentBlocked as e:  # an earlier payment is unresolved: stop, nothing new is signed
+            spent -= p
+            failures.append(f"Not paid: {e}. The remaining {len(domains) - i} domain(s) were not checked.")
+            break
+        except UnknownOutcome as e:
+            failures.append(f"{domain}: possibly paid ${p:.3f}, no result ({clean(e)}). The outcome is unknown, so "
+                            f"this run stops and no new payment is signed until it is reconciled (automatically, "
+                            f"once the authorization has expired). Journal: {pending.path}")
+            break
+        except PaidUnreadable as e:  # paid: stays counted
+            failures.append(f"{domain}: {clean(e)}")
+            continue
+        except Exception as e:  # nothing was signed
+            spent -= p
+            failures.append(f"{domain}: {clean(e)}")
+            continue
+        txs.append(tx)
         new = posture(result)
         prev = state["domains"].get(domain)
         if prev is None:

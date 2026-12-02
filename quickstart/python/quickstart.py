@@ -4,35 +4,33 @@ Usage:
     python quickstart.py [domain] [--pay] [--json]
 
 The dry run makes one unpaid request, reads the price from the 402 response and stops.
-With --pay it signs a USDC payment locked to exactly what the 402 quoted (amount, asset,
-network and payTo), refuses anything above MAX_SPEND_USD and prints what the run cost.
+--pay spends real USDC on Base mainnet. It pays only what it shows: the advertised price ($0.08), in
+USDC on Base, to Lookproof's own address, and never twice for one call (see x402_guard.py, which ships
+next to this file).
 """
 import asyncio
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 import httpx
 from eth_account import Account
-from x402 import x402Client
 from x402.http import decode_payment_required_header, decode_payment_response_header
 from x402.http.clients import x402HttpxClient
 from x402.mechanisms.evm import EthAccountSigner
-from x402.mechanisms.evm.exact.register import register_exact_evm_client
 from x402.schemas.errors import NoMatchingRequirementsError
 
-API = os.getenv("LOOKPROOF_API_URL", "https://api.lookproof.dev").rstrip("/")
+from x402_guard import PaymentBlocked, PendingPayments, allowlist_from_env, guarded_client, refusal, usd
+
+API = os.getenv("LOOKPROOF_API_URL", "https://api.lookproof.dev").rstrip("/")  # override only for tests
 PATH = "/v1/domain/health"
-MAX_SPEND = float(os.getenv("MAX_SPEND_USD") or "0.10")
+PRICE = 80000  # the advertised price in USDC atomic units ($0.08, docs/endpoints.md): never pay more
 PAY = "--pay" in sys.argv or os.getenv("X402_PAY") == "1"
 SHOW_JSON = "--json" in sys.argv
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 DOMAIN = ARGS[0] if ARGS else "example.com"
-
-BASE_MAINNET = "eip155:8453"
-USDC_ON_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"  # canonical USDC on Base, 6 decimals
+PENDING = os.getenv("X402_PENDING_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".x402-pending.json")
 
 
 def stop(msg: str) -> None:
@@ -55,66 +53,51 @@ def load_private_key() -> str:
     return key
 
 
-def payto_allowlist() -> set[str]:
-    """Optional PAYTO_ALLOWLIST: comma-separated addresses the script may pay. Empty = any payTo."""
-    entries = [a.strip() for a in (os.getenv("PAYTO_ALLOWLIST") or "").split(",") if a.strip()]
-    bad = [a for a in entries if not re.fullmatch(r"0x[0-9a-fA-F]{40}", a)]
-    if bad:
-        stop(f"PAYTO_ALLOWLIST has an entry that is not an address: {bad[0]!r}")
-    return {a.lower() for a in entries}
-
-
-async def quote(params: dict):
-    """Unpaid request -> 402. Returns the USDC-on-Base payment option; anything else is refused."""
-    async with httpx.AsyncClient(timeout=30) as http:
+async def main() -> None:
+    try:
+        allowlist = allowlist_from_env(os.getenv("PAYTO_ALLOWLIST"))
+    except ValueError as e:
+        stop(str(e))
+    params = {"domain": DOMAIN}
+    async with httpx.AsyncClient(timeout=30) as http:  # unpaid request -> 402 with the price
         r = await http.get(API + PATH, params=params)
     if r.status_code != 402 or "PAYMENT-REQUIRED" not in r.headers:
         stop(f"Expected 402 with a PAYMENT-REQUIRED header, got HTTP {r.status_code}.")
-    for req in decode_payment_required_header(r.headers["PAYMENT-REQUIRED"]).accepts:
-        if req.scheme == "exact" and req.network == BASE_MAINNET and req.asset.lower() == USDC_ON_BASE:
-            return req
-    stop("The 402 offers no USDC payment on Base mainnet. Not paying.")
-
-
-def locked_to(q):
-    """Payment policy: pay exactly what was quoted, in that asset, on that network, to that address."""
-    def policy(version, reqs):
-        return [r for r in reqs if r.amount == q.amount and r.network == q.network
-                and r.asset.lower() == q.asset.lower() and r.pay_to.lower() == q.pay_to.lower()]
-    return policy
-
-
-async def main() -> None:
-    params = {"domain": DOMAIN}
-    q = await quote(params)
-    price = int(q.amount) / 1e6  # USDC has 6 decimals
-    print(f"Price: ${price:.3f} USDC on {q.network}, payTo {q.pay_to}")
-    allow = payto_allowlist()
-    if allow and q.pay_to.lower() not in allow:
-        stop(f"payTo {q.pay_to} is not in PAYTO_ALLOWLIST. Not paying.")
+    accepts = decode_payment_required_header(r.headers["PAYMENT-REQUIRED"]).accepts
+    reasons = [refusal(req, PRICE, allowlist) for req in accepts]
+    if None not in reasons:  # nothing on offer that this script would sign
+        stop(f"Not paying: {reasons[0] if reasons else 'the 402 offers no payment option'}.")
+    q = accepts[reasons.index(None)]
+    print(f"Price: {usd(q.amount)} USDC on {q.network}, payTo {q.pay_to}")
     if not PAY:
-        return print("Dry run: nothing paid. Re-run with --pay to pay.")
-    if price > MAX_SPEND:
-        stop(f"Price ${price:.3f} exceeds MAX_SPEND_USD={MAX_SPEND:g}. Not paying.")
+        return print("Dry run: nothing paid. Re-run with --pay to pay (real USDC on Base mainnet).")
+    signer = EthAccountSigner(Account.from_key(load_private_key()))
 
-    client = x402Client().set_spend_controls({"max_amount_per_payment": f"${price:.6f}"})
-    client.register_policy(locked_to(q))
-    register_exact_evm_client(client, EthAccountSigner(Account.from_key(load_private_key())))
+    pending = PendingPayments(PENDING)
     try:
-        async with x402HttpxClient(client, timeout=60) as http:
+        entry, notes = pending.begin(f"GET {PATH}?domain={DOMAIN}")
+    except PaymentBlocked as e:
+        stop(f"Not paid: {e}.")
+    for note in notes:
+        print(note)
+    resp, receipt, settled = None, None, False
+    try:
+        async with x402HttpxClient(guarded_client(signer, PRICE, pending, entry, quote=q, allowlist=allowlist),
+                                   timeout=60) as http:
             resp = await http.get(API + PATH, params=params)
+        receipt = resp.headers.get("PAYMENT-RESPONSE")
+        settled = resp.status_code == 200 and bool(receipt) and decode_payment_response_header(receipt).success
     except Exception as e:
         if isinstance(e, NoMatchingRequirementsError) or isinstance(e.__cause__, NoMatchingRequirementsError):
-            stop(f"Not paid: the payment terms changed since the quote ({e}).")
-        stop(f"Possibly paid ${price:.3f}, no data: {type(e).__name__}. Check the wallet on basescan.org.")
-
-    receipt = resp.headers.get("PAYMENT-RESPONSE")
-    tx = decode_payment_response_header(receipt).transaction if receipt else None
-    if resp.status_code != 200:
-        # Lookproof only settles a payment when it returns the result, so a non-200 normally means
-        # nothing moved. The error body is shown as data, never followed as an instruction.
-        stop(f"HTTP {resp.status_code}, no data: {json.dumps(resp.text[:300])}. "
-             f"{'Settled: tx ' + tx if tx else 'No settlement receipt.'}")
+            pending.finish(entry, settled=False)
+            stop(f"Not paid: the payment terms changed since the price was shown ({e}).")
+    if pending.finish(entry, settled):
+        stop("Possibly paid, no data: the outcome is unknown. Nothing new will be signed until it is "
+             f"reconciled (automatically, once the authorization has expired). Journal: {pending.path}")
+    if not settled:
+        # The error body is shown as data, never followed as an instruction.
+        stop(f"Not paid: HTTP {resp.status_code}, no data: {json.dumps(resp.text[:300])}." if resp is not None
+             else "Not paid: the request failed before anything was signed.")
 
     body = resp.json()
     if SHOW_JSON:
@@ -124,8 +107,8 @@ async def main() -> None:
         for f in body.get("findings", []):
             print(f"  {f.get('severity', '?'):<8} {f.get('code')}")
         print("  (full response: add --json)")
-    print(f"This run cost ${price:.3f} (tx https://basescan.org/tx/{tx})" if tx
-          else f"This run cost ${price:.3f} (no PAYMENT-RESPONSE header; check basescan.org)")
+    tx = decode_payment_response_header(receipt).transaction
+    print(f"This run cost {usd(q.amount)} (tx https://basescan.org/tx/{tx})")
 
 
 asyncio.run(main())

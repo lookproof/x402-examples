@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Payment safety (x402 mode; API-key mode is unchanged):
+
+- Only Lookproof's own receiving address (`0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05`) is paid by default. Before, an unset `PAYTO_ALLOWLIST` meant any `payTo` the 402 named. `PAYTO_ALLOWLIST` now replaces the built-in address, and set but empty pays no one.
+- Every payment is capped at the price in the tool's description, also inside the x402 client (spend control and payment policy), and only exact USDC on Base (`eip155:8453`) is signed. A 402 with `paymentFlow` other than `authorization` (such as `upfront`, which settles before the data is sent) is refused before signing.
+- No double payment: every signed authorization is written to a journal (`X402_PENDING_FILE`, default `~/.local/state/lookproof-mcp/pending-payments.json`) before it is sent and removed once the API confirms it. A payment with an unknown outcome (timeout, lost response) blocks new payments, also after a restart, until it has expired and the USDC contract on Base (`BASE_RPC_URL`, default `https://mainnet.base.org`) says whether it was used. A retry of a call that was paid pays nothing, and two identical calls at the same time pay once. A pasted record (`spf_parse`, `dmarc_parse`) is kept in the journal only as a hash.
+- If the API declares the `payment-identifier` extension, each payment carries an id that stays the same across attempts at the same call.
+
 ## 0.2.1 (unreleased)
 
 - Registry and README describe the free API key and the hosted server first: `server.json` has a new title and description ("Free API key or pay-per-call (x402)") and lists the hosted server at `https://api.lookproof.dev/mcp` under `remotes` (Streamable HTTP, optional `Authorization` header). The README's first paragraph names the free key and the hosted server before x402.

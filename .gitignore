@@ -27,3 +27,6 @@ dist/
 # domain-monitor state and lists
 .monitor-state*
 domains.txt
+
+# x402 payment journal and its lock files (x402_guard.py, quickstart.ts)
+.x402-pending.json*
