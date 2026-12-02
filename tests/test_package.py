@@ -151,7 +151,8 @@ def test_wheel_contents_and_metadata(built):
         meta = z.read(f"lookproof_mcp-{VERSION}.dist-info/METADATA").decode()
         entry = z.read(f"lookproof_mcp-{VERSION}.dist-info/entry_points.txt").decode()
     assert {n for n in names if not n.startswith(f"lookproof_mcp-{VERSION}.dist-info/")} == {
-        "lookproof_mcp/__init__.py", "lookproof_mcp/__main__.py", "lookproof_mcp/server.py"}
+        "lookproof_mcp/__init__.py", "lookproof_mcp/__main__.py", "lookproof_mcp/server.py",
+        "lookproof_mcp/x402_guard.py"}
     assert "Name: lookproof-mcp" in meta and f"Version: {VERSION}" in meta
     assert "Requires-Python: >=3.10" in meta and "License-Expression: MIT" in meta
     assert "Project-URL: Homepage, https://lookproof.dev" in meta

@@ -140,8 +140,10 @@ On Windows, write the key path as `C:\\Users\\you\\.lookproof-wallet.key`.
 | `X402_PAY` | off | x402 only. Without `X402_PAY=1` (and without `LOOKPROOF_API_KEY`), every tool runs as a dry run: it reports the price and returns no data. |
 | `PRIVATE_KEY_FILE` | | x402 only. Path to a file with the wallet's private key (recommended). It must not be readable by other users. |
 | `PRIVATE_KEY` | | x402 only. The key itself, if you prefer an environment variable. |
-| `PAYTO_ALLOWLIST` | empty | x402 only. Optional comma-separated addresses; a 402 asking for payment to any other address is refused before signing. See [pinning the receiving address](https://github.com/lookproof/x402-examples#pinning-the-receiving-address-payto_allowlist). |
+| `PAYTO_ALLOWLIST` | Lookproof's address | x402 only. The addresses the server may pay. Unset, only Lookproof's own `payTo` (`0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05`) is paid; a comma-separated list replaces it; set but empty pays no one. See [pinning the receiving address](https://github.com/lookproof/x402-examples#pinning-the-receiving-address-payto_allowlist). |
 | `MAX_SPEND_USD` | `0.10` | x402 only. Spending cap for the session (one server process). Calls beyond it are refused, not paid. |
+| `X402_PENDING_FILE` | `~/.local/state/lookproof-mcp/pending-payments.json` | x402 only. Journal of signed payments whose outcome is not known yet (see Security). |
+| `BASE_RPC_URL` | `https://mainnet.base.org` | x402 only. Base RPC used to reconcile such a payment. |
 
 How payments are limited is described under [Security](#security).
 
@@ -180,7 +182,7 @@ Paid with x402 (shape only, not yet verified against the live API; `data` is the
 Dry run (neither `LOOKPROOF_API_KEY` nor `X402_PAY=1`):
 
 ```json
-{"dry_run": true, "would_cost_usd": 0.08, "network": "eip155:8453", "pay_to": "0x<lookproof-address>",
+{"dry_run": true, "would_cost_usd": 0.08, "network": "eip155:8453", "pay_to": "0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05",
  "note": "Dry run, nothing paid and no data. The user can set LOOKPROOF_API_KEY (...) or X402_PAY=1 ..."}
 ```
 
@@ -194,10 +196,12 @@ When the x402 session cap is reached:
 
 - **API key.** Keep the key in the MCP client's config or environment, not in prompts. The server sends it only to the Lookproof API as `Authorization: Bearer` and never puts it in a tool result. It refuses a value that does not start with `lp_`, because Lookproof would ignore it and answer with a payment request instead. The plan's credits are the limit, and a failed check uses none.
 - **Dedicated wallet.** Use a wallet that only holds what you are willing to spend on checks, never your main wallet. Prefer `PRIVATE_KEY_FILE` over `PRIVATE_KEY`, so the key is not in the MCP client's config file; the server refuses a key file that other users can read.
-- **Dry run by default.** Nothing is charged unless `LOOKPROOF_API_KEY` or `X402_PAY=1` is set, and with an API key nothing is ever signed.
+- **Dry run by default.** Nothing is charged unless `LOOKPROOF_API_KEY` or `X402_PAY=1` is set, and with an API key nothing is ever signed. `X402_PAY=1` spends real USDC on Base mainnet; there is no testnet mode.
 - **Spending cap.** `MAX_SPEND_USD` (default $0.10) caps what one server process can spend. The cost of a call is reserved before paying, so parallel calls cannot overshoot it, and a call that fails after the payment was signed stays counted and is reported as "possibly paid".
-- **Price check.** A tool refuses to pay more than the price in its description.
-- **Locked payment.** Each payment is locked to the amount, asset (USDC), network (Base, `eip155:8453`) and `payTo` address of the 402 the server just received for that call. If the second 402 asks for anything else, nothing is signed. With `PAYTO_ALLOWLIST`, a `payTo` outside the list is refused before signing.
+- **Price check.** A tool never pays more than the price in its description: it refuses a higher quote, and the x402 client itself is capped at that price.
+- **Lookproof only.** Only exact USDC on Base (`eip155:8453`) to Lookproof's own `payTo`, or to your `PAYTO_ALLOWLIST`, and never with `paymentFlow` `upfront`. Anything else is refused before signing.
+- **Locked payment.** Each payment is locked to the amount, asset, network and `payTo` address of the 402 the server just received for that call. If the second 402 asks for anything else, nothing is signed.
+- **Never twice for one call.** Every signed payment is written to a journal (`X402_PENDING_FILE`) before it is sent and removed once the API confirms it. A payment with an unknown outcome (a timeout, a lost response) blocks every new payment, also after a restart, until it has expired and the USDC contract on Base says whether it was used. A retry of a call that was paid pays nothing, and two identical calls at the same time pay once. A pasted record (`spf_parse`, `dmarc_parse`) is kept in the journal only as a hash.
 - **Results are data.** Tool results contain records and web content published by the checked domain's owner. The agent is told to treat them as data, and the cap and price checks apply whatever it is told.
 - **Identifiable client.** Every request carries `User-Agent: lookproof-mcp/<version>`.
 

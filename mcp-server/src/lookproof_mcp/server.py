@@ -2,8 +2,13 @@
 
 Two ways to use it:
 - API key: set LOOKPROOF_API_KEY (lp_...). Calls use the credits of your Lookproof plan; no wallet.
-- x402: set X402_PAY=1 and PRIVATE_KEY_FILE (or PRIVATE_KEY). Calls are paid per call in USDC on Base,
-  capped per session (one server process) by MAX_SPEND_USD.
+- x402: set X402_PAY=1 and PRIVATE_KEY_FILE (or PRIVATE_KEY). Calls are paid per call in real USDC on Base
+  mainnet, each at most the price in the tool's description, capped per session (one server process) by
+  MAX_SPEND_USD. Only Lookproof's own payTo address is paid (PAYTO_ALLOWLIST replaces it; an empty list
+  pays no one), only exact USDC on Base, and never with paymentFlow "upfront".
+  No double payment: every signed payment is journaled (X402_PENDING_FILE) until the API confirms it. A
+  payment with an unknown outcome blocks new payments until it is reconciled on Base (BASE_RPC_URL) after
+  it expires, also across restarts, and two identical calls at the same time pay once. See x402_guard.py.
 With neither, every tool is a dry run: it reports what a call would cost and returns no data.
 
 Run:  uvx lookproof-mcp            (stdio, for Claude Code / Claude Desktop)
@@ -12,22 +17,24 @@ Run:  uvx lookproof-mcp            (stdio, for Claude Code / Claude Desktop)
 """
 import argparse
 import asyncio
+import hashlib
+import json
 import os
 import re
 import sys
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 import httpx
 from eth_account import Account
 from mcp.server import MCPServer
 from pydantic import Field  # a dependency of mcp
 from lookproof_mcp import __version__
-from x402 import x402Client
+from lookproof_mcp.x402_guard import PaymentBlocked, PendingPayments, allowlist_from_env, guarded_client, refusal
 from x402.http import decode_payment_required_header, decode_payment_response_header
 from x402.http.clients import x402HttpxClient
 from x402.mechanisms.evm import EthAccountSigner
-from x402.mechanisms.evm.exact.register import register_exact_evm_client
 from x402.schemas.errors import NoMatchingRequirementsError
 
 API = os.getenv("LOOKPROOF_API_URL", "https://api.lookproof.dev").rstrip("/")
@@ -54,16 +61,18 @@ def _load_private_key() -> str | None:
     return key or None
 
 
-def _payto_allowlist() -> set[str]:
-    """Optional PAYTO_ALLOWLIST: comma-separated addresses the server may pay. Empty = any payTo."""
-    entries = [a.strip() for a in (os.getenv("PAYTO_ALLOWLIST") or "").split(",") if a.strip()]
-    bad = [a for a in entries if not re.fullmatch(r"0x[0-9a-fA-F]{40}", a)]
-    if bad:
-        sys.exit(f"PAYTO_ALLOWLIST has an entry that is not an address: {bad[0]!r}")
-    return {a.lower() for a in entries}
+def _payto_allowlist() -> frozenset[str]:
+    """The addresses the server may pay. Unset: Lookproof's own. PAYTO_ALLOWLIST (comma-separated) replaces
+    it; set but empty pays no one."""
+    try:
+        return allowlist_from_env(os.getenv("PAYTO_ALLOWLIST"))
+    except ValueError as e:
+        sys.exit(str(e))
 
 
 PAYTO_ALLOWLIST = _payto_allowlist()
+PENDING = PendingPayments(os.getenv("X402_PENDING_FILE") or os.path.join(
+    os.getenv("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "lookproof-mcp", "pending-payments.json"))
 
 mcp = MCPServer(
     "lookproof",
@@ -104,12 +113,12 @@ async def _quote(method: str, path: str, params: dict | None, body: dict | None)
     raise RuntimeError(f"{path} offers no USDC payment on Base mainnet")
 
 
-def _locked_to(quote):
-    """Payment policy: pay only exactly what was quoted, in that asset, on that network, to that address."""
-    def policy(version, reqs):
-        return [r for r in reqs if r.amount == quote.amount and r.network == quote.network
-                and r.asset.lower() == quote.asset.lower() and r.pay_to.lower() == quote.pay_to.lower()]
-    return policy
+def _call_key(method: str, path: str, params: dict | None, body: dict | None) -> str:
+    """What one call is, for the payment journal. A POST body (a pasted record) is kept only as a hash."""
+    key = f"{method} {path}?{urlencode(sorted((params or {}).items()), doseq=True)}"
+    if body is not None:
+        key += " body-sha256:" + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    return key
 
 
 def _refused_before_signing(e: BaseException) -> bool:
@@ -171,7 +180,12 @@ async def call(method: str, path: str, advertised: float, params: dict | None = 
     if price > advertised + 1e-9:
         return {"error": f"Refused: {path} now costs ${price:.3f}, more than the advertised ${advertised:.3f}."}
     if PAYTO_ALLOWLIST and quote.pay_to.lower() not in PAYTO_ALLOWLIST:
-        return {"error": f"Refused: {path} asks for payment to {quote.pay_to}, which is not in PAYTO_ALLOWLIST."}
+        return {"error": f"Refused: {path} asks for payment to {quote.pay_to}, which is not in PAYTO_ALLOWLIST "
+                         "(Lookproof's own address unless you set it). Nothing was signed or paid."}
+    max_amount = round(advertised * 1e6)  # never more than the price in the tool's description
+    why = refusal(quote, max_amount, PAYTO_ALLOWLIST)  # empty allowlist, paymentFlow
+    if why:
+        return {"error": f"Refused: {path}: {why}. Nothing was signed or paid."}
     if not PAY:
         return {"dry_run": True, "would_cost_usd": price, "network": quote.network, "pay_to": quote.pay_to,
                 "note": "Dry run, nothing paid and no data. The user can set LOOKPROOF_API_KEY (free key with "
@@ -181,38 +195,68 @@ async def call(method: str, path: str, advertised: float, params: dict | None = 
             return {"error": f"Session spending cap reached: ${_spent:.3f} spent of MAX_SPEND_USD=${MAX_SPEND:g}; "
                              f"this call costs ${price:.3f}. Restart the server or raise MAX_SPEND_USD."}
         _spent += price  # reserve before paying so parallel calls can't overshoot
-    # The reservation is released only when it is certain nothing was signed. Any failure after
-    # the request starts (timeout, non-200, missing receipt) stays counted as possibly paid.
-    try:
-        client = x402Client().set_spend_controls({"max_amount_per_payment": f"${price:.6f}"})
-        client.register_policy(_locked_to(quote))
-        register_exact_evm_client(client, EthAccountSigner(Account.from_key(_load_private_key())))
-    except Exception as e:
+        # Nothing new is signed while an earlier payment is unresolved or this same call is being paid.
+        try:
+            # In a thread: reconciling may ask the Base RPC, which must not block other tools.
+            entry, notes = await asyncio.to_thread(PENDING.begin, _call_key(method, path, params, body))
+        except PaymentBlocked as e:
+            _spent -= price
+            return {"error": f"Not paid: {e}."}
+        except Exception as e:
+            _spent -= price
+            return {"error": f"Not paid (payment journal {PENDING.path} unusable): {type(e).__name__}: {e}"}
+    extra = {"notes": notes} if notes else {}
+
+    async def release() -> None:
+        global _spent
         async with _lock:
             _spent -= price
-        return {"error": f"Not paid (wallet setup failed): {type(e).__name__}"}
+
+    # The session reservation is released only when it is certain nothing was signed. A signed payment
+    # without a confirmed settlement stays counted, and stays in the journal until it is reconciled.
+    try:
+        signer = EthAccountSigner(Account.from_key(_load_private_key()))
+        client = guarded_client(signer, max_amount, PENDING, entry, quote=quote, allowlist=PAYTO_ALLOWLIST)
+    except Exception as e:
+        PENDING.finish(entry, settled=False)
+        await release()
+        return {"error": f"Not paid (wallet setup failed): {type(e).__name__}", **extra}
+    r, receipt, error = None, None, None
     try:
         async with x402HttpxClient(client, timeout=60, headers=HEADERS) as http:
             r = await http.request(method, API + path, params=params, json=body)
+        receipt = r.headers.get("PAYMENT-RESPONSE")
     except Exception as e:
-        if _refused_before_signing(e):
-            async with _lock:
-                _spent -= price
-            return {"error": f"Not paid: the payment terms changed since the quote ({e})"}
-        return {"error": f"Possibly paid ${price:.3f}, no data: {type(e).__name__}: {str(e)[:150]}. "
-                         "Counted against the session cap; check the wallet on basescan.org."}
-    receipt = r.headers.get("PAYMENT-RESPONSE")
-    tx = decode_payment_response_header(receipt).transaction if receipt else None
-    tx_link = f"https://basescan.org/tx/{tx}" if tx else None
-    if r.status_code != 200:
-        # Lookproof settles only when it returns a result; without a receipt the payment normally did
-        # not move. It still counts against the cap, because the cap must not trust the payee.
-        return {"error": f"HTTP {r.status_code}, no data. {'Paid' if tx else 'No settlement receipt; probably not paid'}"
-                         f" (${price:.3f} counted against the session cap).",
-                "api_error": r.text[:300], "tx": tx_link}
+        error = e
+    try:
+        settled = (r is not None and r.status_code == 200 and bool(receipt)
+                   and decode_payment_response_header(receipt).success)
+    except Exception:  # an unreadable receipt is no confirmation
+        settled = False
+    if PENDING.finish(entry, settled):
+        what = f"HTTP {r.status_code}" if r is not None else f"{type(error).__name__}: {str(error)[:150]}"
+        result = {"error": f"Possibly paid ${price:.3f}, no data: {what}. Counted against the session cap. The "
+                           "outcome is unknown, so no new payment is signed until it is reconciled (automatically, "
+                           "once the authorization has expired); check the wallet on basescan.org.", **extra}
+        if r is not None:
+            result["api_error"] = r.text[:300]
+        return result
+    if not settled:  # nothing was signed
+        await release()
+        if error is not None:
+            if _refused_before_signing(error):
+                return {"error": f"Not paid: the payment terms changed since the quote ({error})", **extra}
+            return {"error": f"Not paid: {type(error).__name__}: {str(error)[:150]}", **extra}
+        return {"error": f"Not paid: HTTP {r.status_code}, no data.", "api_error": r.text[:300], **extra}
+    tx = decode_payment_response_header(receipt).transaction
     _calls += 1
-    return {"data": r.json(), "cost_usd": price, "session_spent_usd": round(_spent, 6),
-            "session_remaining_usd": round(MAX_SPEND - _spent, 6), "tx": tx_link}
+    try:
+        data = r.json()
+    except ValueError:
+        return {"error": "Paid, but the response could not be read.", "cost_usd": price,
+                "tx": f"https://basescan.org/tx/{tx}", **extra}
+    return {"data": data, "cost_usd": price, "session_spent_usd": round(_spent, 6),
+            "session_remaining_usd": round(MAX_SPEND - _spent, 6), "tx": f"https://basescan.org/tx/{tx}", **extra}
 
 
 def _list(csv: str | None) -> list[str] | None:
@@ -459,7 +503,8 @@ def main() -> None:
                     "key or paid per call with x402 (USDC on Base). Without arguments it runs the MCP server on "
                     "stdio. Dry run unless LOOKPROOF_API_KEY or X402_PAY=1 is set.",
         epilog="Settings (environment): LOOKPROOF_API_KEY, or for x402: X402_PAY, PRIVATE_KEY_FILE or PRIVATE_KEY, "
-               "MAX_SPEND_USD (default 0.10), PAYTO_ALLOWLIST. "
+               "MAX_SPEND_USD (default 0.10), PAYTO_ALLOWLIST (default: Lookproof's own address), X402_PENDING_FILE, "
+               "BASE_RPC_URL. "
                "See https://github.com/lookproof/x402-examples/tree/master/mcp-server",
     )
     parser.add_argument("--version", action="version", version=f"lookproof-mcp {__version__}")
@@ -476,6 +521,8 @@ def main() -> None:
             sys.exit("Set LOOKPROOF_API_KEY or X402_PAY=1, not both.")
     elif PAY and not _load_private_key():
         sys.exit("X402_PAY=1 needs PRIVATE_KEY or PRIVATE_KEY_FILE (a dedicated wallet with a few dollars of USDC on Base).")
+    elif PAY and not PAYTO_ALLOWLIST:
+        print("lookproof-mcp: PAYTO_ALLOWLIST is set but empty, so no payment will be made.", file=sys.stderr)
     mcp.run()  # stdio
 
 
