@@ -514,7 +514,7 @@ def test_advertised_prices_in_the_examples_match_the_price_list():
     by_path = {e["path"]: e["price"].get("amount") for e in ENDPOINTS.values()}
     tools = re.findall(r'await call\("(?:GET|POST)", "([^"]+)", ([0-9.]+)',
                        (ROOT / "mcp-server/src/lookproof_mcp/server.py").read_text())
-    assert len(tools) == 23 and all(round(float(usd) * 1e6) == by_path[path] for path, usd in tools)
+    assert len(tools) == 24 and all(round(float(usd) * 1e6) == by_path[path] for path, usd in tools)
 
 
 def test_readmes_name_lookproofs_pay_to():
