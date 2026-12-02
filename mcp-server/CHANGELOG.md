@@ -2,6 +2,8 @@
 
 ## 0.3.0 (unreleased)
 
+- New tool `x402_check` (`GET /v1/http/x402`, $0.01 or 1 credit): checks another x402 endpoint without paying it (the 402, payTo, price, network and asset, discovery files, and the SPF, DMARC and DNSSEC of its domain). 24 paid tools.
+
 Payment safety (x402 mode; API-key mode is unchanged):
 
 - Only Lookproof's own receiving address (`0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05`) is paid by default. Before, an unset `PAYTO_ALLOWLIST` meant any `payTo` the 402 named. `PAYTO_ALLOWLIST` now replaces the built-in address, and set but empty pays no one.

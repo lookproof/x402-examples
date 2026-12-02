@@ -12,9 +12,9 @@ The quickstart and the domain monitor show the x402 way: from zero to a paid che
 |---|---|---|---|
 | [quickstart](quickstart/) | Python, TypeScript | One paid call to the domain health check (`/v1/domain/health`) | $0.08 |
 | [domain-monitor](domain-monitor/) | Python | Checks a list of domains daily and alerts (stdout, Discord, Telegram, email) when SPF, DKIM, DMARC or MTA-STS changes or gets weaker | $0.08 per domain |
-| [mcp-server](mcp-server/) | Python | 23 Lookproof checks as MCP tools for Claude and other AI agents, with a free API key or paid per call with a session cap. Installs with `uvx lookproof-mcp` | API key: 1-5 credits; x402: $0.002-0.08 per tool call |
+| [mcp-server](mcp-server/) | Python | 24 Lookproof checks as MCP tools for Claude and other AI agents, with a free API key or paid per call with a session cap. Installs with `uvx lookproof-mcp` | API key: 1-5 credits; x402: $0.002-0.08 per tool call |
 
-All 47 paid endpoints with prices, inputs and example responses: [docs/endpoints.md](docs/endpoints.md). Prices range from $0.002 to $0.08 per call.
+All 48 paid endpoints with prices, inputs and example responses: [docs/endpoints.md](docs/endpoints.md). Prices range from $0.002 to $0.08 per call.
 
 ## Quickstart
 

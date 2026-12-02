@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.lookproof/lookproof-mcp -->
 
-An [MCP](https://modelcontextprotocol.io) server that gives Claude and other AI agents 23 [Lookproof](https://lookproof.dev) tools: domain and site health, SPF, DKIM, DMARC, MTA-STS, BIMI, DNS, DNSSEC, CAA, RDAP, TLS certificates and HTTP security headers. Start with a [free API key (250 credits a month)](https://lookproof.dev/pricing); paying per call with x402 is optional.
+An [MCP](https://modelcontextprotocol.io) server that gives Claude and other AI agents 24 [Lookproof](https://lookproof.dev) tools: domain and site health, SPF, DKIM, DMARC, MTA-STS, BIMI, DNS, DNSSEC, CAA, RDAP, TLS certificates, HTTP security headers, and a check of an x402 endpoint before an agent pays it. Start with a [free API key (250 credits a month)](https://lookproof.dev/pricing); paying per call with x402 is optional.
 
 There are three ways to use it:
 
@@ -32,15 +32,17 @@ uvx lookproof-mcp --version     # needs uv: https://docs.astral.sh/uv/
 | `mta_sts` | 1 | $0.02 | `tls_certificate` | 1 | $0.01 |
 | `tlsrpt` | 1 | $0.01 | `security_headers` | 1 | $0.01 |
 | `mx` | 1 | $0.01 | | | |
-| `spoofable` | 1 | $0.01 | | | |
+| `spoofable` | 1 | $0.01 | `x402_check` | 1 | $0.01 |
 
 Credits per call are set by Lookproof (`x-credits` in [the API description](https://api.lookproof.dev/openapi.json)); requests that fail validation or fail on Lookproof's side use none. With an API key, tool descriptions say "Uses your Lookproof credits." With x402, every tool description states its USDC price, so the agent can see what a call costs before making it.
 
 `get_spending` is free. With an API key it shows your plan and the credits used and left this period (from `GET /v1/usage`); with x402 it shows what the session has spent and how much budget is left.
 
+`x402_check` checks another x402 endpoint without paying it: whether an unpaid request gets a valid 402, the payTo address, price, network and asset (USDC verified against its known contract), the discovery files on the same origin (`/llms.txt`, `/openapi.json`, `/.well-known/agent-card.json`, `/mcp.json`, `/.well-known/x402`) and the SPF, DMARC and DNSSEC of the endpoint's domain. Only the check itself ($0.01) is paid.
+
 ## Endpoints without a tool
 
-Lookproof has 47 paid endpoints. This server exposes the 23 an agent is most likely to need for questions about a domain's DNS and mail security, because every extra tool costs context and makes the agent's choice harder. The other 24, and why they are left out:
+Lookproof has 48 paid endpoints. This server exposes the 24 an agent is most likely to need for questions about a domain's DNS and mail security, because every extra tool costs context and makes the agent's choice harder. The other 24, and why they are left out:
 
 | Endpoints | Why left out |
 |---|---|
