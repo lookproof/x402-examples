@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.lookproof/lookproof-mcp",
   "title": "Lookproof DNS, mail and TLS security checks",
-  "description": "SPF, DKIM, DMARC, MTA-STS, DNSSEC, TLS and DNS checks. Free API key or pay-per-call (x402).",
-  "version": "0.3.0",
+  "description": "SPF, DKIM, DMARC, DNS and TLS checks. Free hosted trial, no key. Free API key or pay-per-call x402.",
+  "version": "0.4.0",
   "websiteUrl": "https://lookproof.dev/agents",
   "repository": {
     "url": "https://github.com/lookproof/x402-examples",
@@ -15,7 +15,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "lookproof-mcp",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

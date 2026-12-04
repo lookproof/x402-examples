@@ -46,6 +46,7 @@ HEADERS = {"User-Agent": f"lookproof-mcp/{__version__}"}  # so Lookproof can tel
 API_KEY = (os.getenv("LOOKPROOF_API_KEY") or "").strip() or None
 KEY_MODE = API_KEY is not None  # API key instead of x402: the plan's credits pay, no wallet involved
 PRICING_URL = "https://lookproof.dev/pricing"
+HOSTED_MCP_URL = "https://api.lookproof.dev/mcp"  # free trial without a key: a few calls a day, single checks
 
 
 def _load_private_key() -> str | None:
@@ -114,7 +115,8 @@ async def _quote(method: str, path: str, params: dict | None, body: dict | None)
 
 
 def _call_key(method: str, path: str, params: dict | None, body: dict | None) -> str:
-    """What one call is, for the payment journal. A POST body (a pasted record) is kept only as a hash."""
+    """What one call is, for the payment journal. A POST body (a pasted record or pasted email headers, which
+    can hold personal data) is kept only as a hash."""
     key = f"{method} {path}?{urlencode(sorted((params or {}).items()), doseq=True)}"
     if body is not None:
         key += " body-sha256:" + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
@@ -189,7 +191,8 @@ async def call(method: str, path: str, advertised: float, params: dict | None = 
     if not PAY:
         return {"dry_run": True, "would_cost_usd": price, "network": quote.network, "pay_to": quote.pay_to,
                 "note": "Dry run, nothing paid and no data. The user can set LOOKPROOF_API_KEY (free key with "
-                        f"250 credits a month: {PRICING_URL}) or X402_PAY=1 with a wallet to pay in USDC."}
+                        f"250 credits a month: {PRICING_URL}) or X402_PAY=1 with a wallet to pay in USDC, or "
+                        f"try the hosted server {HOSTED_MCP_URL}, which has a free trial without a key."}
     async with _lock:
         if _spent + price > MAX_SPEND + 1e-9:
             return {"error": f"Session spending cap reached: ${_spent:.3f} spent of MAX_SPEND_USD=${MAX_SPEND:g}; "
@@ -416,6 +419,14 @@ async def dmarc_parse(record: str) -> dict:
     return await call("POST", "/v1/mail/dmarc-parse", 0.002, body={"record": record})
 
 
+@paid(0.002, "Use when the user pastes email headers and asks why a message failed SPF, DKIM or DMARC, went to "
+             "spam or arrived late. Returns the Received hops with delays, the verdicts, domains and alignment. "
+             "Offline; addresses masked. Ex: 'Why did this email fail DMARC?'.")
+async def email_headers(headers: str) -> dict:
+    # The headers can hold personal data: sent to Lookproof only, never logged; the journal keeps a hash.
+    return await call("POST", "/v1/mail/header-parse", 0.002, body={"headers": headers})
+
+
 # --- DNS --------------------------------------------------------------------
 
 @paid(0.005, "Use when the user asks for the current public DNS records of a name, e.g. to confirm a change. "
@@ -476,12 +487,15 @@ async def check_prices() -> None:
     """Compare every tool's advertised price with the live 402. Pays nothing."""
     src = Path(__file__).read_text()
     pairs = re.findall(r'await call\("(GET|POST)", "([^"]+)", ([0-9.]+)', src)
+    post_samples = {"/v1/mail/spf-parse": {"record": "v=spf1 -all"},
+                    "/v1/mail/dmarc-parse": {"record": "v=DMARC1; p=none"},
+                    "/v1/mail/header-parse": {"headers": "From: a@example.com\r\nSubject: test\r\n\r\n"}}
     samples = {"/v1/mail/dkim": {"domain": "example.com", "selector": "default"},
                "/v1/dns/lookup": {"name": "example.com"}}
     bad = 0
     for method, path, adv in pairs:
         params = samples.get(path, {"domain": "example.com"}) if method == "GET" else None
-        body = {"record": "v=spf1 -all" if "spf" in path else "v=DMARC1; p=none"} if method == "POST" else None
+        body = post_samples.get(path) if method == "POST" else None
         try:
             live = _usd(await _quote(method, path, params, body))
         except Exception as e:
