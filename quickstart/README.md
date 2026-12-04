@@ -145,4 +145,4 @@ Open the basescan link to see the USDC transfer on-chain. The full response (`--
 
 If the response is lost after the payment was signed (a timeout, a crash), the outcome is unknown: the entry stays in the journal and the script signs nothing new. Once the authorization has expired (`validBefore`, a few minutes), the next run asks the USDC contract on Base (`authorizationState`) whether it was used. Paid: a retry of the same call pays nothing and says so; not paid: it can never be paid, and the next run pays as usual. If Lookproof's API declares the `payment-identifier` extension, the retry carries the same id, so the API can deduplicate as well.
 
-All 47 endpoints and their prices: [`../docs/endpoints.md`](../docs/endpoints.md).
+All 49 endpoints and their prices: [`../docs/endpoints.md`](../docs/endpoints.md).

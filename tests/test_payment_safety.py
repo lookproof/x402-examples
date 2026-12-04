@@ -443,6 +443,21 @@ def test_mcp_journal_keeps_no_pasted_record(api, key, monkeypatch):
     assert "/v1/mail/spf-parse" in text and "_spf.example.net" not in text
 
 
+def test_mcp_journal_and_output_keep_no_pasted_headers(api, key, monkeypatch, capfd):
+    # Pasted email headers can hold personal data: the journal keeps only a hash, nothing is logged.
+    monkeypatch.setenv("FAKE_STATUS", "503")
+    headers = ("Received: from mail.example.net (mail.example.net [192.0.2.7])\r\n"
+               "From: Jane Example <jane.secret@example.org>\r\nSubject: quarterly-payroll-x7\r\n\r\n")
+    (res,) = mcp({"X402_PAY": "1", "PRIVATE_KEY": key}, [("email_headers", {"headers": headers})])
+    assert res["error"].startswith("Possibly paid $0.002"), res
+    assert fake_lookproof.requests_log[-1]["path"] == "/v1/mail/header-parse"
+    text = api.pending.read_text()
+    assert "POST /v1/mail/header-parse? body-sha256:" in text
+    out = capfd.readouterr()
+    for secret in ("jane.secret", "quarterly-payroll-x7", "192.0.2.7"):
+        assert secret not in text and secret not in out.out and secret not in out.err
+
+
 def test_mcp_overlapping_identical_calls_pay_once(api, key, monkeypatch):
     monkeypatch.setenv("FAKE_PAID_DELAY", "1.5")
     results = mcp({"X402_PAY": "1", "PRIVATE_KEY": key},
@@ -514,7 +529,7 @@ def test_advertised_prices_in_the_examples_match_the_price_list():
     by_path = {e["path"]: e["price"].get("amount") for e in ENDPOINTS.values()}
     tools = re.findall(r'await call\("(?:GET|POST)", "([^"]+)", ([0-9.]+)',
                        (ROOT / "mcp-server/src/lookproof_mcp/server.py").read_text())
-    assert len(tools) == 23 and all(round(float(usd) * 1e6) == by_path[path] for path, usd in tools)
+    assert len(tools) == 24 and all(round(float(usd) * 1e6) == by_path[path] for path, usd in tools)
 
 
 def test_readmes_name_lookproofs_pay_to():

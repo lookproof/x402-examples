@@ -677,6 +677,14 @@
   "example_response": {
    "checked_at": "2026-10-24T12:00:00Z",
    "data": {
+    "classification": {
+     "category": "protected",
+     "reasons": [
+      "policy_reject"
+     ],
+     "reporting_broken": false,
+     "subdomains_open": false
+    },
     "dkim": [
      {
       "domain": "example.com",
@@ -875,6 +883,14 @@
      "result": {
       "checked_at": "2026-10-24T12:00:00Z",
       "data": {
+       "classification": {
+        "category": "protected",
+        "reasons": [
+         "policy_reject"
+        ],
+        "reporting_broken": false,
+        "subdomains_open": false
+       },
        "dkim": [],
        "dmarc": {
         "adkim": "r",
@@ -1019,6 +1035,14 @@
      "result": {
       "checked_at": "2026-10-24T12:00:00Z",
       "data": {
+       "classification": {
+        "category": "nxdomain",
+        "reasons": [
+         "domain_not_found"
+        ],
+        "reporting_broken": false,
+        "subdomains_open": false
+       },
        "dkim": [],
        "dmarc": {
         "adkim": null,
@@ -1413,6 +1437,175 @@
    "request_id": "req_aaaaaaaaaaaaaaaaaaaaaaaaaa",
    "schema_version": "1.0",
    "status": "ok"
+  }
+ },
+ {
+  "id": "mail.header_parse",
+  "method": "POST",
+  "path": "/v1/mail/header-parse",
+  "summary": "Email header analyzer",
+  "price": {
+   "amount": 2000,
+   "kind": "fixed"
+  },
+  "params": [],
+  "body_fields": [
+   "headers"
+  ],
+  "body_example": {
+   "headers": "Received: by 2001:db8:4::1 with SMTP id q5csp1; Wed, 18 Nov 2026 10:02:17 -0800\nARC-Seal: i=1; a=rsa-sha256; cv=none; d=example.org; s=arc1; b=AbCd\nReturn-Path: <bounce-42@mailer.example.net>\nReceived: from out-25.mailer.example.net (out-25.mailer.example.net. [198.51.100.25])\n by mx.example.org with ESMTPS id m3si8; Wed, 18 Nov 2026 10:02:16 -0800\nAuthentication-Results: mx.example.org; dkim=pass header.i=@example.com header.s=s1;\n spf=pass smtp.mailfrom=bounce-42@mailer.example.net; dmarc=pass header.from=example.com\nReceived: from app-3.example.net (app-3.example.net [192.0.2.17])\n by out-25.mailer.example.net with ESMTPSA id 4Fq2; Wed, 18 Nov 2026 18:01:58 +0000\nDKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=s1; h=from:to:subject:date; b=EfGh\nFrom: Example News <news@example.com>\nSubject: Your November update\nMessage-ID: <20261118.4Fq2@mailer.example.net>\n"
+  },
+  "example_response": {
+   "checked_at": "2026-10-24T12:00:00Z",
+   "data": {
+    "arc": [
+     {
+      "cv": "none",
+      "domain": "example.org",
+      "instance": 1
+     }
+    ],
+    "authentication_results": [
+     {
+      "authserv_id": "mx.example.org",
+      "instance": null,
+      "results": [
+       {
+        "aligned": true,
+        "domain": "example.com",
+        "method": "dkim",
+        "result": "pass",
+        "selector": "s1"
+       },
+       {
+        "aligned": false,
+        "domain": "mailer.example.net",
+        "method": "spf",
+        "result": "pass",
+        "selector": null
+       },
+       {
+        "aligned": null,
+        "domain": "example.com",
+        "method": "dmarc",
+        "result": "pass",
+        "selector": null
+       }
+      ],
+      "source": "authentication-results"
+     }
+    ],
+    "dkim": "pass",
+    "dkim_aligned": true,
+    "dkim_signatures": [
+     {
+      "algorithm": "rsa-sha256",
+      "aligned": true,
+      "domain": "example.com",
+      "identity": null,
+      "selector": "s1",
+      "signed_fields": [
+       "from",
+       "to",
+       "subject",
+       "date"
+      ]
+     }
+    ],
+    "dmarc": "pass",
+    "field_count": 10,
+    "from_address": "…@example.com",
+    "from_domain": "example.com",
+    "hops": [
+     {
+      "by_host": "out-25.mailer.example.net",
+      "delay_seconds": null,
+      "from_host": "app-3.example.net",
+      "from_ip": "192.0.2.17",
+      "from_name": "app-3.example.net",
+      "index": 1,
+      "protocol": "ESMTPSA",
+      "time": "2026-11-18T18:01:58Z"
+     },
+     {
+      "by_host": "mx.example.org",
+      "delay_seconds": 18,
+      "from_host": "out-25.mailer.example.net",
+      "from_ip": "198.51.100.25",
+      "from_name": "out-25.mailer.example.net",
+      "index": 2,
+      "protocol": "ESMTPS",
+      "time": "2026-11-18T18:02:16Z"
+     },
+     {
+      "by_host": "2001:db8:4::1",
+      "delay_seconds": 1,
+      "from_host": null,
+      "from_ip": null,
+      "from_name": null,
+      "index": 3,
+      "protocol": "SMTP",
+      "time": "2026-11-18T18:02:17Z"
+     }
+    ],
+    "message_id_domain": "mailer.example.net",
+    "notes": [
+     "Nothing is looked up or verified: the verdicts are the ones the receiving servers wrote, and DKIM signatures are not checked. The topmost Authentication-Results field is the final receiver's; a sender can add false ones further down.",
+     "Addresses are shown with the local part replaced by …. The Subject, the other header fields and the body are not read, logged or stored.",
+     "Alignment compares registrable domains from the Public Suffix List. A DMARC receiver (RFC 9989) finds the organizational domain with a DNS tree walk, which can differ."
+    ],
+    "return_path": "…@mailer.example.net",
+    "return_path_domain": "mailer.example.net",
+    "spf": "pass",
+    "spf_aligned": false,
+    "total_delay_seconds": 19
+   },
+   "endpoint": "mail.header_parse",
+   "findings": [
+    {
+     "code": "HEADERS_MESSAGE_ID_MISMATCH",
+     "evidence": {
+      "count": 1,
+      "items": [
+       {
+        "from_domain": "example.com",
+        "message_id": "mailer.example.net"
+       }
+      ]
+     },
+     "explanation": "The domain part of the Message-ID usually names the system that created the message, such as a sending service or a mail server, so it often differs from the From domain. It plays no part in SPF, DKIM or DMARC.",
+     "message": "The Message-ID domain differs from the From domain.",
+     "recommendation": null,
+     "severity": "info"
+    },
+    {
+     "code": "HEADERS_RETURN_PATH_MISMATCH",
+     "evidence": {
+      "count": 1,
+      "items": [
+       {
+        "from_domain": "example.com",
+        "return_path": "mailer.example.net"
+       }
+      ]
+     },
+     "explanation": "The Return-Path is the envelope sender that SPF checks. When its organizational domain differs from the From domain, SPF cannot count for DMARC, and the message relies on an aligned DKIM signature alone.",
+     "message": "The Return-Path domain is not aligned with the From domain.",
+     "recommendation": "If the service allows it, use a custom return-path (bounce) domain under the From domain.",
+     "severity": "info"
+    }
+   ],
+   "meta": {
+    "cache_hit": false,
+    "duration_ms": 42,
+    "fresh_until": "2026-10-24T12:05:00Z",
+    "observed_at": "2026-10-24T12:00:00Z",
+    "resolver": null,
+    "source": "offline"
+   },
+   "request_id": "req_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "schema_version": "1.0",
+   "status": "info"
   }
  },
  {
@@ -1976,6 +2169,7 @@
    "data": {
     "dmarc_record_domain": "example.com",
     "domain": "example.com",
+    "effective_nonexistent_policy": "reject",
     "effective_policy": "reject",
     "effective_subdomain_policy": "reject",
     "enforcement": "full",
@@ -2541,7 +2735,7 @@
      },
      "explanation": "A name server such as ns1.example.com for example.com can only be found through glue: address records the parent zone publishes with the delegation. Keep the glue at the registrar in step when the server's address changes.",
      "message": "A name server lies inside the zone it serves and needs glue records.",
-     "recommendation": null,
+     "recommendation": "When the name server's address changes, update its glue records at the registrar at the same time.",
      "severity": "info"
     }
    ],
@@ -3203,6 +3397,52 @@
    "request_id": "req_aaaaaaaaaaaaaaaaaaaaaaaaaa",
    "schema_version": "1.0",
    "status": "info"
+  }
+ },
+ {
+  "id": "tls.pq_kex",
+  "method": "GET",
+  "path": "/v1/tls/pq-kex",
+  "summary": "Post-quantum TLS check",
+  "price": {
+   "amount": 10000,
+   "kind": "fixed"
+  },
+  "params": [
+   {
+    "name": "domain",
+    "required": true,
+    "example": "example.com"
+   }
+  ],
+  "body_fields": [],
+  "body_example": null,
+  "example_response": {
+   "checked_at": "2026-10-24T12:00:00Z",
+   "data": {
+    "address_family": "ipv4",
+    "alert": null,
+    "classic_group": null,
+    "control_alert": null,
+    "domain": "example.com",
+    "hello_retry_request": true,
+    "pq_group": "X25519MLKEM768",
+    "result": "selects_pq_group",
+    "tls13": true
+   },
+   "endpoint": "tls.pq_kex",
+   "findings": [],
+   "meta": {
+    "cache_hit": false,
+    "duration_ms": 42,
+    "fresh_until": "2026-10-24T12:05:00Z",
+    "observed_at": "2026-10-24T12:00:00Z",
+    "resolver": null,
+    "source": "dns"
+   },
+   "request_id": "req_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "schema_version": "1.0",
+   "status": "ok"
   }
  },
  {

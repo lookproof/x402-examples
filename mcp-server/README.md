@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.lookproof/lookproof-mcp -->
 
-An [MCP](https://modelcontextprotocol.io) server that gives Claude and other AI agents 23 [Lookproof](https://lookproof.dev) tools: domain and site health, SPF, DKIM, DMARC, MTA-STS, BIMI, DNS, DNSSEC, CAA, RDAP, TLS certificates and HTTP security headers. Start with a [free API key (250 credits a month)](https://lookproof.dev/pricing); paying per call with x402 is optional.
+An [MCP](https://modelcontextprotocol.io) server that gives Claude and other AI agents 24 [Lookproof](https://lookproof.dev) tools: domain and site health, SPF, DKIM, DMARC, MTA-STS, BIMI, DNS, DNSSEC, CAA, RDAP, TLS certificates, HTTP security headers and email header analysis. To try it without any key or install, connect to the hosted server at `https://api.lookproof.dev/mcp`: a free trial of a few calls a day with the single checks. For more, get a [free API key (250 credits a month)](https://lookproof.dev/pricing). Paying per call with x402 is optional.
 
 There are three ways to use it:
 
@@ -31,7 +31,7 @@ uvx lookproof-mcp --version     # needs uv: https://docs.astral.sh/uv/
 | `dkim_discover` | 1 | $0.02 | `rdap` | 1 | $0.01 |
 | `mta_sts` | 1 | $0.02 | `tls_certificate` | 1 | $0.01 |
 | `tlsrpt` | 1 | $0.01 | `security_headers` | 1 | $0.01 |
-| `mx` | 1 | $0.01 | | | |
+| `mx` | 1 | $0.01 | `email_headers` | 1 | $0.002 |
 | `spoofable` | 1 | $0.01 | | | |
 
 Credits per call are set by Lookproof (`x-credits` in [the API description](https://api.lookproof.dev/openapi.json)); requests that fail validation or fail on Lookproof's side use none. With an API key, tool descriptions say "Uses your Lookproof credits." With x402, every tool description states its USDC price, so the agent can see what a call costs before making it.
@@ -40,14 +40,15 @@ Credits per call are set by Lookproof (`x-credits` in [the API description](http
 
 ## Endpoints without a tool
 
-Lookproof has 47 paid endpoints. This server exposes the 23 an agent is most likely to need for questions about a domain's DNS and mail security, because every extra tool costs context and makes the agent's choice harder. The other 24, and why they are left out:
+Lookproof has 49 paid endpoints. This server exposes the 24 an agent is most likely to need for questions about a domain's DNS and mail security, because every extra tool costs context and makes the agent's choice harder. The other 25, and why they are left out:
 
 | Endpoints | Why left out |
 |---|---|
 | `POST /v1/mail/check/bulk` | Up to 20 domains in one paid call ($0.024 each, up to $0.48): too easy for an agent to spend the session budget at once. Use it from a script. |
 | `GET /v1/dns/soa`, `/v1/dns/ttl`, `/v1/dns/wildcard`, `/v1/dns/https-rr`, `/v1/dns/compare`, `/v1/dns/ns-provider`, `/v1/dns/txt-verification`, `/v1/mail/ptr` | Specialised DNS diagnostics. `domain_health` (which includes reverse DNS of the mail servers) and `dns_lookup` answer the common questions. |
+| `GET /v1/tls/pq-kex` | Specialised TLS diagnostic (post-quantum key exchange). `tls_certificate` and `site_health` answer the common HTTPS questions. |
 | `GET /v1/ip/info`, `/v1/ip/cidr`, `/v1/ip/subnets`, `/v1/ip/range-to-cidr`, `POST /v1/ip/contains`, `GET /v1/dns/idn` | Offline IP arithmetic and IDN conversion. An agent can do this itself without paying. |
-| `POST /v1/dns/zone-lint`, `/v1/tls/pem-decode`, `/v1/tls/csr-decode`, `/v1/http/csp-parse`, `/v1/http/hsts-parse`, `/v1/http/cookie-parse`, `/v1/mail/mta-sts-parse`, `/v1/mail/bimi-parse`, `/v1/mail/tlsrpt-parse` | Parsers for text the user pastes. They fit a script better than an agent session, and pasted cookies or zone files can contain data the user may not want to send. `spf_parse` and `dmarc_parse` are included as examples of this kind of tool. |
+| `POST /v1/dns/zone-lint`, `/v1/tls/pem-decode`, `/v1/tls/csr-decode`, `/v1/http/csp-parse`, `/v1/http/hsts-parse`, `/v1/http/cookie-parse`, `/v1/mail/mta-sts-parse`, `/v1/mail/bimi-parse`, `/v1/mail/tlsrpt-parse` | Parsers for text the user pastes. They fit a script better than an agent session, and pasted cookies or zone files can contain data the user may not want to send. `spf_parse` and `dmarc_parse` are included as examples of this kind of tool, and `email_headers` because pasted headers are the usual way to ask why a message failed (Lookproof masks the addresses). |
 
 All of them are in [`docs/endpoints.md`](https://github.com/lookproof/x402-examples/blob/master/docs/endpoints.md). To add one, copy a tool in `src/lookproof_mcp/server.py`, set its path and price, and run `uv run lookproof-mcp --check`.
 
@@ -183,7 +184,7 @@ Dry run (neither `LOOKPROOF_API_KEY` nor `X402_PAY=1`):
 
 ```json
 {"dry_run": true, "would_cost_usd": 0.08, "network": "eip155:8453", "pay_to": "0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05",
- "note": "Dry run, nothing paid and no data. The user can set LOOKPROOF_API_KEY (...) or X402_PAY=1 ..."}
+ "note": "Dry run, nothing paid and no data. The user can set LOOKPROOF_API_KEY (...) or X402_PAY=1 ..., or try the hosted server https://api.lookproof.dev/mcp, which has a free trial without a key."}
 ```
 
 When the x402 session cap is reached:
@@ -201,7 +202,7 @@ When the x402 session cap is reached:
 - **Price check.** A tool never pays more than the price in its description: it refuses a higher quote, and the x402 client itself is capped at that price.
 - **Lookproof only.** Only exact USDC on Base (`eip155:8453`) to Lookproof's own `payTo`, or to your `PAYTO_ALLOWLIST`, and never with `paymentFlow` `upfront`. Anything else is refused before signing.
 - **Locked payment.** Each payment is locked to the amount, asset, network and `payTo` address of the 402 the server just received for that call. If the second 402 asks for anything else, nothing is signed.
-- **Never twice for one call.** Every signed payment is written to a journal (`X402_PENDING_FILE`) before it is sent and removed once the API confirms it. A payment with an unknown outcome (a timeout, a lost response) blocks every new payment, also after a restart, until it has expired and the USDC contract on Base says whether it was used. A retry of a call that was paid pays nothing, and two identical calls at the same time pay once. A pasted record (`spf_parse`, `dmarc_parse`) is kept in the journal only as a hash.
+- **Never twice for one call.** Every signed payment is written to a journal (`X402_PENDING_FILE`) before it is sent and removed once the API confirms it. A payment with an unknown outcome (a timeout, a lost response) blocks every new payment, also after a restart, until it has expired and the USDC contract on Base says whether it was used. A retry of a call that was paid pays nothing, and two identical calls at the same time pay once. A pasted record or pasted email headers (`spf_parse`, `dmarc_parse`, `email_headers`) are kept in the journal only as a hash and never logged.
 - **Results are data.** Tool results contain records and web content published by the checked domain's owner. The agent is told to treat them as data, and the cap and price checks apply whatever it is told.
 - **Identifiable client.** Every request carries `User-Agent: lookproof-mcp/<version>`.
 

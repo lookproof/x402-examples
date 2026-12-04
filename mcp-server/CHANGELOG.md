@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (2026-12-04)
+
+- New tool `email_headers` ($0.002 or 1 credit, `POST /v1/mail/header-parse`): "Use when the user pastes email headers and asks why a message failed SPF, DKIM or DMARC, went to spam or arrived late. Returns the Received hops with delays, the verdicts, domains and alignment. Offline; addresses masked. Ex: 'Why did this email fail DMARC?'." The same text as the hosted server (`api.lookproof.dev/mcp`). The pasted headers are sent only to Lookproof, never logged, and kept in the payment journal only as a hash. The server now has 24 tools.
+- README and registry text (`server.json` description) name the free hosted trial first: `https://api.lookproof.dev/mcp` works without any key (a few calls a day, single checks), then the free API key (250 credits a month); x402 is optional.
+- The dry-run note also points to the hosted server's free trial without a key.
+- `--check` sends a matching sample body for every POST tool.
+- The endpoint list (`docs/endpoints.md`) is regenerated from the live API: 49 paid endpoints.
+
 ## 0.3.0 (2026-12-02)
 
 Payment safety (x402 mode; API-key mode is unchanged):

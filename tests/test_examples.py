@@ -283,6 +283,7 @@ def test_mcp_tools_show_prices_and_dry_run(api):
     assert spending["mode"] == "x402" and spending["payments_enabled"] is False
     assert dry["dry_run"] is True and dry["would_cost_usd"] == 0.08
     assert "LOOKPROOF_API_KEY" in dry["note"] and "https://lookproof.dev/pricing" in dry["note"]
+    assert "https://api.lookproof.dev/mcp" in dry["note"] and "free trial without a key" in dry["note"]
     assert fake_lookproof.paid_log == []
     assert fake_lookproof.user_agents == [f"lookproof-mcp/{MCP_VERSION}"]
 
@@ -328,7 +329,7 @@ def test_mcp_key_mode_uses_credits_not_wallet(api):
              ("dns_lookup", {"name": "example.com", "types": "A,MX"}), ("get_spending", {})]
     tools, (health, parse, lookup, usage) = mcp_run({"LOOKPROOF_API_KEY": API_KEY}, calls)
     paid_tools = [t for t in tools if t.name != "get_spending"]
-    assert len(paid_tools) == 23
+    assert len(paid_tools) == 24
     assert all(t.description.endswith("Uses your Lookproof credits.") for t in paid_tools)
     assert not any("USDC" in t.description for t in tools)
     assert health["data"]["endpoint"] == "domain.health" and "cost_usd" not in health and "tx" not in health
