@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.5.0 (unreleased)
 
 - New tool `x402_check` (`GET /v1/http/x402`, $0.01 or 1 credit): checks another x402 endpoint without paying it (the 402, payTo, price, network and asset, discovery files, and the SPF, DMARC and DNSSEC of its domain). 24 paid tools.
 
