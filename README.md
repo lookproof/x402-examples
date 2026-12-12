@@ -4,7 +4,22 @@
 
 [Lookproof](https://lookproof.dev)'s API runs DNS and email security checks (SPF, DKIM, DMARC, MTA-STS, DNSSEC, TLS, HTTP headers and more) for domains. Use it with a [free API key (250 credits a month)](https://lookproof.dev/pricing), from AI agents through the hosted MCP server at `https://api.lookproof.dev/mcp` or the [`lookproof-mcp`](mcp-server/) package, or pay per call in USDC on Base with the [x402 protocol](https://x402.org), with no account: the payment is the credential.
 
-The quickstart and the domain monitor show the x402 way: from zero to a paid check in a few minutes. The MCP server works with either a key or x402.
+## Start here: free API key
+
+1. Get a [free API key with 250 credits a month](https://lookproof.dev/pricing#api-access). Most checks cost 1 credit; `domain_health` and `site_health` cost 5. No wallet, no crypto.
+2. Add the MCP server with the key ([uv](https://docs.astral.sh/uv/)'s `uvx` fetches `lookproof-mcp` from PyPI; nothing to clone):
+
+   ```bash
+   claude mcp add lookproof --env LOOKPROOF_API_KEY=lp_live_your_key -- uvx lookproof-mcp
+   ```
+
+- **No key yet?** Connect to the hosted server at `https://api.lookproof.dev/mcp` (Streamable HTTP): a free trial of a few calls a day, nothing to install. The same key works there too. Setup: [lookproof.dev/agents](https://lookproof.dev/agents#hosted).
+- **Dry run by default.** Without `LOOKPROOF_API_KEY` and without `X402_PAY=1`, the package never charges anything: every tool reports its price and returns no data.
+- **Paying per call with x402 is optional.** Set `X402_PAY=1` only if you want to pay in USDC on Base without a key. The wallet is optional and must be a separate one with a few dollars of USDC, never your main wallet.
+
+More setups (Claude Desktop, Docker, settings): [mcp-server/](mcp-server/).
+
+The quickstart and the domain monitor show the optional x402 way: paying per call without a key.
 
 ## Examples
 
@@ -12,13 +27,13 @@ The quickstart and the domain monitor show the x402 way: from zero to a paid che
 |---|---|---|---|
 | [quickstart](quickstart/) | Python, TypeScript | One paid call to the domain health check (`/v1/domain/health`) | $0.08 |
 | [domain-monitor](domain-monitor/) | Python | Checks a list of domains daily and alerts (stdout, Discord, Telegram, email) when SPF, DKIM, DMARC or MTA-STS changes or gets weaker | $0.08 per domain |
-| [mcp-server](mcp-server/) | Python | 24 Lookproof checks as MCP tools for Claude and other AI agents, with a free API key or paid per call with a session cap. Installs with `uvx lookproof-mcp` | API key: 1-5 credits; x402: $0.002-0.08 per tool call |
+| [mcp-server](mcp-server/) | Python | Lookproof checks as MCP tools for Claude and other AI agents, with a free API key, or paid per call with a session cap. Installs with `uvx lookproof-mcp` | API key: 1-5 credits; x402: $0.002-0.08 per tool call |
 
 All 49 paid endpoints with prices, inputs and example responses: [docs/endpoints.md](docs/endpoints.md). Prices range from $0.002 to $0.08 per call.
 
-## Quickstart
+## x402 quickstart (optional)
 
-You need a dedicated wallet with a few dollars of USDC on Base mainnet (see [Security](#security)).
+Only if you want to pay per call without a key. You need a separate wallet with a few dollars of USDC on Base mainnet, never your main wallet (see [Security](#security)).
 
 ```bash
 git clone https://github.com/lookproof/x402-examples.git
@@ -34,7 +49,7 @@ export PRIVATE_KEY_FILE=~/.lookproof-wallet.key
 .venv/bin/python quickstart.py example.com --pay    # pays $0.08
 ```
 
-Shape of the paid call's output (not yet verified against the live API; values in `<>` vary):
+Output of the paid call (the response lines match the live API as of 2026-12-12; values in `<>` vary):
 
 ```
 Price: $0.080 USDC on eip155:8453, payTo 0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05

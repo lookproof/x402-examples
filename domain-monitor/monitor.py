@@ -171,7 +171,8 @@ def dkim_posture(dkim: dict) -> dict:
     if not keys:
         label = "no DKIM key found on the common selectors"
     else:
-        label = ", ".join(f"{s} ({v['type']} {v['bits']} bit{', revoked' if v['revoked'] else ''})"
+        # A revoked key (empty p=) has no type or size (lookproof/lookproof#357: "rsa None bit").
+        label = ", ".join(f"{s} (revoked)" if v["revoked"] else f"{s} ({v['type']} {v['bits']} bit)"
                           for s, v in sorted(keys.items()))
     return {"label": label, "selectors": keys}
 

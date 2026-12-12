@@ -121,7 +121,7 @@ Price: $0.080 USDC on eip155:8453, payTo 0x5bE2bE9f95549A2D69951d24A2B3901D1df1B
 Dry run: nothing paid. Re-run with --pay to pay (real USDC on Base mainnet).
 ```
 
-Paid call (shape only, not yet verified against the live API; values in `<>` vary):
+Paid call (the response lines match the live API as of 2026-12-12; values in `<>` vary):
 
 ```
 Price: $0.080 USDC on eip155:8453, payTo 0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05
