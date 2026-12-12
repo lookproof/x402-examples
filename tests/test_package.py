@@ -191,6 +191,9 @@ def test_server_json_matches_package():
     assert "Free API key" in sj["description"] and sj["description"].index("Free") < sj["description"].index("x402")
     # ... and the free hosted trial without a key comes first (lookproof/lookproof#227).
     assert sj["description"].index("Free hosted trial") < sj["description"].index("Free API key")
+    # Glama and other catalogues read the package description too (lookproof/lookproof#356).
+    desc = pyproject["project"]["description"]
+    assert desc.index("free hosted trial") < desc.index("free API key") < desc.index("x402")
     # The hosted server (lookproof/lookproof, api.lookproof.dev/mcp): an optional API key (the
     # authless trial answers without one), no wallet.
     (remote,) = sj["remotes"]
