@@ -5,8 +5,9 @@ folder works on its own; tests/test_payment_safety.py checks that the copies are
 
 1. payment_policy() lets the x402 client sign only: scheme exact, USDC on Base, a payTo on the
    allowlist (Lookproof's own address unless PAYTO_ALLOWLIST replaces it; an empty allowlist pays no
-   one), an amount no higher than the advertised price, and paymentFlow "authorization" ("upfront"
-   settles before the data is sent).
+   one), an amount no higher than the advertised price, paymentFlow "authorization" ("upfront"
+   settles before the data is sent), assetTransferMethod "eip3009" (the only kind the journal can
+   reconcile) and maxTimeoutSeconds within 1..300 (so an unresolved payment blocks for minutes, not years).
 2. PendingPayments keeps a small journal file. Every signed authorization is written to it before it
    is sent and removed once the API confirms settlement. An entry that stays behind (timeout, lost
    response, crash) has an unknown outcome, and no new payment is signed until it is reconciled:
@@ -39,6 +40,7 @@ USDC_ON_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"  # canonical USDC, 6
 AUTHORIZATION_STATE = "0xe94a0102"  # USDC authorizationState(address,bytes32), EIP-3009
 PAYMENT_IDENTIFIER = "payment-identifier"
 STALE_RESERVATION = 600  # seconds: a reservation that never got signed is dropped after this
+MAX_TIMEOUT_SECONDS = 300  # longest authorization window signed (Lookproof's 402s ask for 300)
 
 
 def usd(atomic: int | str) -> str:
@@ -76,6 +78,12 @@ def refusal(req: Any, max_amount: int, allowlist: frozenset[str] = PAY_TO_ALLOWL
     flow = (req.extra or {}).get("paymentFlow")
     if flow not in (None, "authorization"):
         return f'paymentFlow "{flow}" settles before the data is sent; only "authorization" is paid'
+    method = (req.extra or {}).get("assetTransferMethod")
+    if method not in (None, "eip3009"):
+        return f'assetTransferMethod {method!r} is not paid; only "eip3009" (USDC transferWithAuthorization) is'
+    timeout = req.max_timeout_seconds
+    if type(timeout) is not int or not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
+        return f"maxTimeoutSeconds {timeout!r} is outside 1..{MAX_TIMEOUT_SECONDS}"
     return None
 
 

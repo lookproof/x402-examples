@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A 402 with an `assetTransferMethod` other than `eip3009`, or a `maxTimeoutSeconds` outside 1..300, is refused before signing.
+
 ## 0.4.0 (2026-12-04)
 
 - New tool `email_headers` ($0.002 or 1 credit, `POST /v1/mail/header-parse`): "Use when the user pastes email headers and asks why a message failed SPF, DKIM or DMARC, went to spam or arrived late. Returns the Received hops with delays, the verdicts, domains and alignment. Offline; addresses masked. Ex: 'Why did this email fail DMARC?'." The same text as the hosted server (`api.lookproof.dev/mcp`). The pasted headers are sent only to Lookproof, never logged, and kept in the payment journal only as a hash. The server now has 24 tools.

@@ -128,7 +128,7 @@ Once a day at 06:17. Only one run at a time: if a run is still going when the ne
 
 ## Safety
 
-- Only exact USDC on Base, only to Lookproof's own `payTo` (or your `PAYTO_ALLOWLIST`), never more than the advertised $0.08 per check and never with `paymentFlow` `upfront`. Every payment is locked to the amount, asset, network and `payTo` of the 402 response for that domain.
+- Only exact USDC on Base, only to Lookproof's own `payTo` (or your `PAYTO_ALLOWLIST`), never more than the advertised $0.08 per check and never with `paymentFlow` `upfront`, an `assetTransferMethod` other than `eip3009` or a `maxTimeoutSeconds` outside 1..300. Every payment is locked to the amount, asset, network and `payTo` of the 402 response for that domain.
 - The whole run is checked against `MAX_SPEND_USD` before the first payment. A domain whose check fails after the payment was signed still counts toward the cap.
 - Never twice for one check: each signed payment is written to the journal (`X402_PENDING_FILE`) before it is sent and removed once the API confirms it. If the outcome of a payment is unknown (a timeout, a lost response, a crash), the run stops there, and later runs sign nothing until the authorization has expired and the USDC contract on Base says whether it was used. If it was, the next run skips that domain once (it was paid, but the result was lost) and checks the others.
 - A lock file next to `STATE_FILE` keeps two runs from overlapping, so a slow run and the next cron run never pay for the same domains.

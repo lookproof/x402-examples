@@ -28,7 +28,12 @@ const URL_ = `${API}${PATH}?domain=${encodeURIComponent(domain)}`;
 const PENDING = process.env.X402_PENDING_FILE || fileURLToPath(new URL(".x402-pending.json", import.meta.url));
 const KEY = `GET ${PATH}?domain=${domain}`; // what one call is: a retry of it must never pay twice
 
-type Req = { scheme: string; network: string; asset: string; amount: string; payTo: string; extra?: Record<string, unknown> };
+const MAX_TIMEOUT_SECONDS = 300; // longest authorization window signed (Lookproof's 402s ask for 300)
+// Paid requests never follow redirects: the payment signature goes only to the URL that quoted the price.
+const noRedirects: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "manual" });
+
+type Req = { scheme: string; network: string; asset: string; amount: string; payTo: string;
+  maxTimeoutSeconds?: number; extra?: Record<string, unknown> };
 const usd = (atomic: bigint | string | number) => `$${(Number(atomic) / 1e6).toFixed(3)}`;
 const stop = (msg: string): never => { console.error(msg); process.exit(1); };
 
@@ -68,6 +73,12 @@ function refusal(r: Req): string | null {
   const flow = r.extra?.paymentFlow;
   if (flow !== undefined && flow !== "authorization")
     return `paymentFlow "${flow}" settles before the data is sent; only "authorization" is paid`;
+  const method = r.extra?.assetTransferMethod;
+  if (method !== undefined && method !== "eip3009")
+    return `assetTransferMethod ${JSON.stringify(method)} is not paid; only "eip3009" (USDC transferWithAuthorization) is`;
+  const timeout = r.maxTimeoutSeconds;
+  if (!Number.isInteger(timeout) || timeout! < 1 || timeout! > MAX_TIMEOUT_SECONDS)
+    return `maxTimeoutSeconds ${JSON.stringify(timeout)} is outside 1..${MAX_TIMEOUT_SECONDS}`;
   return null;
 }
 
@@ -158,7 +169,7 @@ async function begin(): Promise<Entry> {
 
 // --- The call ----------------------------------------------------------------------------------------
 // Unpaid request -> 402. The PAYMENT-REQUIRED header is base64 JSON with the price.
-const unpaid = await fetch(URL_);
+const unpaid = await noRedirects(URL_);
 const header = unpaid.headers.get("PAYMENT-REQUIRED");
 if (unpaid.status !== 402 || !header) stop(`Expected 402 with a PAYMENT-REQUIRED header, got HTTP ${unpaid.status}.`);
 const accepts: Req[] = JSON.parse(Buffer.from(header!, "base64").toString()).accepts;
@@ -200,7 +211,7 @@ client.onAfterPaymentCreation(async ({ paymentPayload }: any) => { // written do
 });
 
 let res: Response | undefined, error: unknown;
-try { res = await wrapFetchWithPayment(fetch, client)(URL_); } catch (e) { error = e; }
+try { res = await wrapFetchWithPayment(noRedirects, client)(URL_); } catch (e) { error = e; }
 const receipt = res?.headers.get("PAYMENT-RESPONSE");
 const settled = res?.status === 200 && !!receipt && decodePaymentResponseHeader(receipt).success;
 const unresolved = journal((s) => {
