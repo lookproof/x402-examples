@@ -221,3 +221,37 @@ def test_dockerfile_runs_dry_without_secrets():
     assert not re.search(r"LOOKPROOF_API_KEY|PRIVATE_KEY|X402_PAY", "\n".join(
         ln for ln in df.splitlines() if not ln.lstrip().startswith("#")))
     assert 'ENTRYPOINT ["lookproof-mcp"]' in df and "USER " in df
+
+
+# The free plan's credits: FREE_PLAN_CREDITS in lookproof/lookproof
+# (packages/contracts/src/probekit_contracts/plans.py). Change both together.
+FREE_PLAN_CREDITS = 250
+DOCS = ("README.md", "mcp-server/README.md", "quickstart/README.md", "domain-monitor/README.md")
+
+
+def test_no_tool_count_in_prose():
+    # lookproof/lookproof#357: PyPI said 23, 24 and 25. The count lives in the code only.
+    root = PKG.parent
+    texts = {name: (root / name).read_text() for name in DOCS}
+    texts["pyproject description"] = tomllib.loads((PKG / "pyproject.toml").read_text())["project"]["description"]
+    pattern = re.compile(r"\b\d+\s+(?:Lookproof\s+)?(?:paid\s+)?(?:tools|checks)\b", re.IGNORECASE)
+    found = {name: pattern.findall(text) for name, text in texts.items() if pattern.findall(text)}
+    assert not found, found
+
+
+def test_free_plan_credits_are_one_number():
+    root = PKG.parent
+    for name in DOCS:
+        for n in re.findall(r"\b(\d[\d,]*)\s+credits a month", (root / name).read_text()):
+            assert int(n.replace(",", "")) == FREE_PLAN_CREDITS, name
+
+
+def test_readmes_open_with_the_free_key():
+    root = PKG.parent
+    for name in ("README.md", "mcp-server/README.md"):
+        text = (root / name).read_text()
+        start = text.index("## Start here: free API key")
+        assert start < text.index("## Examples" if name == "README.md" else "## Tools")
+        for needle in ("LOOKPROOF_API_KEY=lp_live_your_key -- uvx lookproof-mcp", "https://api.lookproof.dev/mcp",
+                       "X402_PAY=1", "never your main wallet"):
+            assert needle in text[start:], (name, needle)

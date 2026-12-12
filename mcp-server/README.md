@@ -2,15 +2,20 @@
 
 <!-- mcp-name: io.github.lookproof/lookproof-mcp -->
 
-An [MCP](https://modelcontextprotocol.io) server that gives Claude and other AI agents 24 [Lookproof](https://lookproof.dev) tools: domain and site health, SPF, DKIM, DMARC, MTA-STS, BIMI, DNS, DNSSEC, CAA, RDAP, TLS certificates, HTTP security headers and email header analysis. To try it without any key or install, connect to the hosted server at `https://api.lookproof.dev/mcp`: a free trial of a few calls a day with the single checks. For more, get a [free API key (250 credits a month)](https://lookproof.dev/pricing). Paying per call with x402 is optional.
+An [MCP](https://modelcontextprotocol.io) server that gives Claude and other AI agents [Lookproof](https://lookproof.dev) tools: domain and site health, SPF, DKIM, DMARC, MTA-STS, BIMI, DNS, DNSSEC, CAA, RDAP, TLS certificates, HTTP security headers and email header analysis.
 
-There are three ways to use it:
+## Start here: free API key
 
-1. **Free API key (start here).** A [free key with 250 credits a month](https://lookproof.dev/pricing). Set `LOOKPROOF_API_KEY` and every call uses your plan's credits. No wallet, no crypto.
-2. **Hosted server, nothing to install.** Lookproof runs the same tools at `https://api.lookproof.dev/mcp` (Streamable HTTP). Without a key it is a small free trial; send your API key as `Authorization: Bearer lp_live_...` to use your credits. Setup: [lookproof.dev/agents](https://lookproof.dev/agents#hosted).
-3. **x402 pay-per-call.** This package pays per call in USDC on Base, from a wallet you control, with a spending cap per session. No account needed.
+1. Get a [free API key with 250 credits a month](https://lookproof.dev/pricing#api-access). Most checks cost 1 credit; `domain_health` and `site_health` cost 5. No wallet, no crypto.
+2. Add the MCP server with the key ([uv](https://docs.astral.sh/uv/)'s `uvx` fetches `lookproof-mcp` from PyPI; nothing to clone):
 
-With neither a key nor `X402_PAY=1`, this package never charges anything: every tool is a dry run that reports the price and returns no data.
+   ```bash
+   claude mcp add lookproof --env LOOKPROOF_API_KEY=lp_live_your_key -- uvx lookproof-mcp
+   ```
+
+- **No key yet?** Connect to the hosted server at `https://api.lookproof.dev/mcp` (Streamable HTTP): a free trial of a few calls a day, nothing to install. The same key works there too. Setup: [lookproof.dev/agents](https://lookproof.dev/agents#hosted).
+- **Dry run by default.** Without `LOOKPROOF_API_KEY` and without `X402_PAY=1`, the package never charges anything: every tool reports its price and returns no data.
+- **Paying per call with x402 is optional.** Set `X402_PAY=1` only if you want to pay in USDC on Base without a key. The wallet is optional and must be a separate one with a few dollars of USDC, never your main wallet.
 
 ```bash
 uvx lookproof-mcp --version     # needs uv: https://docs.astral.sh/uv/
@@ -40,7 +45,7 @@ Credits per call are set by Lookproof (`x-credits` in [the API description](http
 
 ## Endpoints without a tool
 
-Lookproof has 49 paid endpoints. This server exposes the 24 an agent is most likely to need for questions about a domain's DNS and mail security, because every extra tool costs context and makes the agent's choice harder. The other 25, and why they are left out:
+This server exposes the endpoints an agent is most likely to need for questions about a domain's DNS and mail security, because every extra tool costs context and makes the agent's choice harder. The others, and why they are left out:
 
 | Endpoints | Why left out |
 |---|---|
@@ -168,7 +173,7 @@ With an API key (`data` is the full Lookproof response; the credit counts come f
  "by_endpoint": [{"...": "..."}]}
 ```
 
-Paid with x402 (shape only, not yet verified against the live API; `data` is the full Lookproof response):
+Paid with x402 (`data` is the full Lookproof response, the same as with an API key; checked against the live API on 2026-12-12):
 
 ```json
 {

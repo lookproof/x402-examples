@@ -94,15 +94,15 @@ Dry run:
 Dry run: nothing paid. Re-run with --pay (or X402_PAY=1) to check the domains.
 ```
 
-First paid run (shape only, not yet verified against the live API; values depend on the domain):
+First paid run (the `example.com` lines are the live API's answer on 2026-12-12; values depend on the domain):
 
 ```
 3 domains x $0.080 = $0.240 per run ($7.20 per 30 days if run daily). USDC on eip155:8453, payTo 0x5bE2bE9f95549A2D69951d24A2B3901D1df1Bc05
 example.com: baseline recorded
   SPF      -all (fail)
-  DKIM     selector1 (rsa 2048 bit)
+  DKIM     amazonses (revoked), default (revoked), dkim (revoked), fm1 (revoked), fm2 (revoked), fm3 (revoked), google (revoked), k1 (revoked), k2 (revoked), k3 (revoke...
   DMARC    p=reject
-  MTA-STS  mode=enforce max_age=604800
+  MTA-STS  no MTA-STS record
 ...
 This run cost $0.240 (3 payments, last tx https://basescan.org/tx/0x<transaction-hash>)
 ```
