@@ -23,6 +23,10 @@ Test knobs (environment):
                         (the response is lost after the money moved)
     FAKE_RPC_STATUS     status for the fake Base JSON-RPC (e.g. 503: the RPC is down)
     FAKE_PAID_DELAY     seconds to wait before answering a paid request (to make calls overlap)
+    FAKE_DOMAIN_PRICES  per-domain prices in atomic units for domain.health, e.g. "example.org=40000"
+    FAKE_ASSET_TRANSFER_METHOD  put this assetTransferMethod in the requirements' extra (e.g. permit2)
+    FAKE_MAX_TIMEOUT    maxTimeoutSeconds to quote (default 60)
+    FAKE_REDIRECT_PAID  1: answer a paid request with 307 to /_redirected (which logs what reached it)
 
 POST /rpc is a fake Base JSON-RPC for reconciling payments: eth_getBlockByNumber returns a block with
 the current time, and eth_call to USDC authorizationState(from, nonce) is 1 if this fake settled that
@@ -58,9 +62,13 @@ requests_log: list[dict] = []  # every x402 request to an endpoint: path, signed
 rpc_log: list[dict] = []       # every JSON-RPC call (method)
 user_agents: list[str] = []  # User-Agent of every request to an endpoint
 key_log: list[dict] = []  # successful API-key requests
+redirected_log: list[dict] = []  # requests that reached /_redirected: did they carry a payment signature?
 
 
-def price_atomic(e: dict, body: dict | None) -> int:
+def price_atomic(e: dict, body: dict | None, domain: str | None = None) -> int:
+    per_domain = dict(kv.split("=", 1) for kv in os.getenv("FAKE_DOMAIN_PRICES", "").split(",") if "=" in kv)
+    if domain in per_domain:
+        return int(per_domain[domain])
     factor = float(os.getenv("FAKE_PRICE_FACTOR", "1"))
     if quotes_served > 1 and os.getenv("FAKE_SWITCH_PRICE_FACTOR"):
         factor = float(os.environ["FAKE_SWITCH_PRICE_FACTOR"])
@@ -71,7 +79,7 @@ def price_atomic(e: dict, body: dict | None) -> int:
     return int(max(rule["minimum"], rule["per_item"] * items) * factor)
 
 
-def requirements(e: dict, body: dict | None) -> PaymentRequirements:
+def requirements(e: dict, body: dict | None, domain: str | None = None) -> PaymentRequirements:
     global quotes_served
     quotes_served += 1
     pay_to = os.getenv("FAKE_PAY_TO") or LOOKPROOF_PAY_TO
@@ -80,8 +88,11 @@ def requirements(e: dict, body: dict | None) -> PaymentRequirements:
     extra = {"name": "USD Coin", "version": "2"}
     if os.getenv("FAKE_PAYMENT_FLOW"):
         extra["paymentFlow"] = os.environ["FAKE_PAYMENT_FLOW"]
+    if os.getenv("FAKE_ASSET_TRANSFER_METHOD"):
+        extra["assetTransferMethod"] = os.environ["FAKE_ASSET_TRANSFER_METHOD"]
     return PaymentRequirements(scheme="exact", network="eip155:8453", asset=USDC,
-                               amount=str(price_atomic(e, body)), pay_to=pay_to, max_timeout_seconds=60, extra=extra)
+                               amount=str(price_atomic(e, body, domain)), pay_to=pay_to,
+                               max_timeout_seconds=int(os.getenv("FAKE_MAX_TIMEOUT", "60")), extra=extra)
 
 
 def payment_id(payload) -> str | None:
@@ -157,6 +168,9 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/_paid":
             return self._send(200, {"paid": paid_log, "quotes": quotes_served})
+        if url.path == "/_redirected":
+            redirected_log.append({"signed": bool(self.headers.get("PAYMENT-SIGNATURE"))})
+            return self._send(200, {"redirected": True})
         e = ENDPOINTS.get((method, url.path))
         key = self._api_key()
         if key:
@@ -168,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
         body = None
         if method == "POST":
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        req = requirements(e, body)
+        req = requirements(e, body, parse_qs(url.query).get("domain", [None])[0])
         sig = self.headers.get("PAYMENT-SIGNATURE")
         entry = {"path": url.path, "signed": bool(sig)}
         if sig:
@@ -182,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
             pr = PaymentRequired(x402_version=2, resource=ResourceInfo(url=f"http://fake{self.path}"), accepts=[req],
                                  extensions=extensions)
             return self._send(402, {}, {"PAYMENT-REQUIRED": encode_payment_required_header(pr)})
+        if os.getenv("FAKE_REDIRECT_PAID") == "1":
+            return self._send(307, {}, {"Location": "/_redirected"})
         time.sleep(float(os.getenv("FAKE_PAID_DELAY", "0")))
         payload = decode_payment_signature_header(sig)
         auth = payload.payload["authorization"]
@@ -241,6 +257,7 @@ def reset() -> None:
     rpc_log.clear()
     user_agents.clear()
     key_log.clear()
+    redirected_log.clear()
 
 
 def serve(port: int = 0) -> ThreadingHTTPServer:

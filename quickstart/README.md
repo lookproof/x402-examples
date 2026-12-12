@@ -50,7 +50,8 @@ const lookproofOnly = (version: number, reqs: any[]) => reqs.filter((r) => versi
   && BigInt(r.amount) <= PRICE && [undefined, "authorization"].includes(r.extra?.paymentFlow));
 
 const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
-const fetchWithPayment = wrapFetchWithPaymentFromConfig(fetch, {
+const noRedirects: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "manual" }); // signature stays with this URL
+const fetchWithPayment = wrapFetchWithPaymentFromConfig(noRedirects, {
   schemes: [{ network: "eip155:8453", client: new ExactEvmScheme(account) }],
   policies: [lookproofOnly],
   spendControls: { maxAmountPerPayment: "$0.08" },

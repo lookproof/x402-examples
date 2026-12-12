@@ -6,6 +6,8 @@ the MCP server:
 - Never pay more than the advertised price of the endpoint that is called.
 - Pay only an address on the payTo allowlist (Lookproof's own by default); an empty allowlist pays no one.
 - Only exact USDC on Base, and only paymentFlow "authorization" (never "upfront", which settles first).
+- Only assetTransferMethod "eip3009" (the kind the journal records) and maxTimeoutSeconds within 1..300.
+- A paid request is never redirected: the payment signature goes only to the URL that quoted the price.
 - A payment with an unknown outcome (timeout, lost response, crash) blocks every new payment until it
   is reconciled, and a retry of the same call never pays twice.
 """
@@ -134,6 +136,10 @@ def test_allowlist_from_env_rejects_non_addresses():
     (dict(scheme="upto"), None, "only exact USDC on Base"),
     (dict(extra={"name": "USD Coin", "version": "2", "paymentFlow": "upfront"}), None, "upfront"),
     (dict(extra={"name": "USD Coin", "version": "2", "paymentFlow": "escrow"}), None, "escrow"),
+    (dict(extra={"name": "USD Coin", "version": "2", "assetTransferMethod": "permit2"}), None, "assetTransferMethod"),
+    (dict(max_timeout_seconds=0), None, "maxTimeoutSeconds"),
+    (dict(max_timeout_seconds=301), None, "maxTimeoutSeconds"),
+    (dict(max_timeout_seconds=10_000_000_000), None, "maxTimeoutSeconds"),
 ])
 def test_policy_refuses(req, allowlist, reason):
     g = _guard()
@@ -148,7 +154,9 @@ def test_policy_refuses(req, allowlist, reason):
 def test_policy_accepts_the_advertised_terms_and_never_v1():
     g = _guard()
     ok = [_req(), _req(amount="40000", pay_to=PAY_TO.lower()),
-          _req(extra={"name": "USD Coin", "version": "2", "paymentFlow": "authorization"})]
+          _req(extra={"name": "USD Coin", "version": "2", "paymentFlow": "authorization"}),
+          _req(extra={"name": "USD Coin", "version": "2", "assetTransferMethod": "eip3009"}),
+          _req(max_timeout_seconds=1), _req(max_timeout_seconds=300)]
     assert all(g.refusal(r, HEALTH_PRICE) is None for r in ok)
     assert g.payment_policy(HEALTH_PRICE)(2, ok) == ok
     assert g.payment_policy(HEALTH_PRICE)(1, ok) == [], "x402 v1 requirements are never paid"
@@ -211,6 +219,9 @@ def test_quickstart_never_signs_other_terms_than_shown(api, key, monkeypatch, la
     ({}, {"PAYTO_ALLOWLIST": ""}, "allowlist is empty"),
     ({"FAKE_PRICE_FACTOR": "1.25"}, {}, "more than the advertised"),   # $0.10, the old default cap
     ({"FAKE_PAYMENT_FLOW": "upfront"}, {}, "upfront"),
+    ({"FAKE_ASSET_TRANSFER_METHOD": "permit2"}, {}, "assetTransferMethod"),
+    ({"FAKE_MAX_TIMEOUT": "10000000000"}, {}, "maxTimeoutSeconds"),
+    ({"FAKE_MAX_TIMEOUT": "0"}, {}, "maxTimeoutSeconds"),
 ])
 def test_quickstart_refuses_before_signing(api, key, monkeypatch, lang, knobs, env, reason):
     for k, v in knobs.items():
@@ -220,6 +231,23 @@ def test_quickstart_refuses_before_signing(api, key, monkeypatch, lang, knobs, e
     assert signed() == [] and fake_lookproof.paid_log == []
     dry = quickstart(lang, env={"PRIVATE_KEY": key, **env})
     assert reason in dry.stdout + dry.stderr, "the dry run shows the refusal as well"
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_quickstart_pays_the_longest_allowed_timeout(api, key, monkeypatch, lang):
+    monkeypatch.setenv("FAKE_MAX_TIMEOUT", "300")  # what Lookproof's own 402s ask for
+    r = quickstart(lang, "--pay", env={"PRIVATE_KEY": key})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(fake_lookproof.paid_log) == 1
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_quickstart_paid_request_does_not_follow_redirects(api, key, monkeypatch, lang):
+    monkeypatch.setenv("FAKE_REDIRECT_PAID", "1")  # the paid request is answered with 307 elsewhere
+    r = quickstart(lang, "--pay", env={"PRIVATE_KEY": key})
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert fake_lookproof.redirected_log == [], "the signed request must not be sent to the redirect target"
+    assert fake_lookproof.paid_log == []
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -325,6 +353,24 @@ def test_monitor_refuses_other_terms(api, key, monkeypatch, knob, value):
     assert signed() == [] and fake_lookproof.paid_log == []
 
 
+def test_monitor_shows_and_caps_the_sum_of_every_domains_price(api, key, monkeypatch):
+    monkeypatch.setenv("FAKE_DOMAIN_PRICES", "example.com=40000,example.org=80000,example.net=80000")
+    dry = monitor(env={"DOMAINS": "example.com,example.org,example.net"}, tmp=api.tmp)
+    assert dry.returncode == 0 and "3 domains = $0.200 per run" in dry.stdout, dry.stdout + dry.stderr
+    capped = monitor("--pay", env={"PRIVATE_KEY": key, "DOMAINS": "example.com,example.org,example.net",
+                                   "MAX_SPEND_USD": "0.15"}, tmp=api.tmp)
+    assert capped.returncode == 1 and "would cost $0.200" in capped.stderr, capped.stdout + capped.stderr
+    assert signed() == [] and fake_lookproof.paid_log == []
+
+
+def test_monitor_refuses_before_paying_when_any_domain_is_refused(api, key, monkeypatch):
+    monkeypatch.setenv("FAKE_DOMAIN_PRICES", "example.org=160000")  # above the advertised $0.08
+    r = monitor("--pay", env={"PRIVATE_KEY": key, "DOMAINS": "example.com,example.org", "MAX_SPEND_USD": "1"},
+                tmp=api.tmp)
+    assert r.returncode == 1 and "example.org" in r.stderr and "more than the advertised" in r.stderr, r.stderr
+    assert signed() == [] and fake_lookproof.paid_log == []
+
+
 def test_monitor_empty_allowlist_pays_no_one(api, key):
     r = monitor("--pay", env={"PRIVATE_KEY": key, "PAYTO_ALLOWLIST": ""}, tmp=api.tmp)
     assert r.returncode != 0 and "allowlist is empty" in r.stderr, r.stdout + r.stderr
@@ -413,6 +459,15 @@ def test_mcp_refuses_upfront(api, key, monkeypatch):
     (res,) = mcp({"X402_PAY": "1", "PRIVATE_KEY": key}, [("spf", {"domain": "example.com"})])
     assert res["error"].startswith("Refused:") and "upfront" in res["error"]
     assert signed() == []
+
+
+@pytest.mark.parametrize("knob, value", [("FAKE_ASSET_TRANSFER_METHOD", "permit2"), ("FAKE_MAX_TIMEOUT", "86400")])
+def test_mcp_refuses_other_transfer_terms(api, key, monkeypatch, knob, value):
+    monkeypatch.setenv(knob, value)
+    (res,) = mcp({"X402_PAY": "1", "PRIVATE_KEY": key}, [("spf", {"domain": "example.com"})])
+    assert res["error"].startswith("Refused:") and ("assetTransferMethod" in res["error"]
+                                                    or "maxTimeoutSeconds" in res["error"]), res
+    assert signed() == [] and fake_lookproof.paid_log == []
 
 
 def test_mcp_unknown_outcome_blocks_new_payments_in_the_session_and_after_restart(api, key, monkeypatch):

@@ -404,14 +404,18 @@ async def pay_and_check(domain: str, q, signer, pending: PendingPayments, allowl
 
 async def run(domains: list[str]) -> int:
     allow = payto_allowlist()
+    quotes = []
     async with httpx.AsyncClient(timeout=30) as http:
-        try:
-            first = await quote(http, domains[0], allow)
-        except Refused as e:
-            stop(f"Not paying: {e}.")
-    price = int(first.amount) / 1e6
-    total = price * len(domains)
-    print(f"{len(domains)} domains x ${price:.3f} = ${total:.3f} per run "
+        for domain in domains:  # every domain's price, so the total and the cap check are exact
+            try:
+                quotes.append(await quote(http, domain, allow))
+            except Refused as e:
+                stop(f"Not paying for {domain}: {e}.")
+    prices = [int(q.amount) / 1e6 for q in quotes]
+    total = sum(prices)
+    each = f" x ${prices[0]:.3f}" if len(set(prices)) == 1 else ""
+    first = quotes[0]
+    print(f"{len(domains)} domains{each} = ${total:.3f} per run "
           f"(${total * 30:.2f} per 30 days if run daily). USDC on {first.network}, payTo {first.pay_to}")
     if not PAY:
         print("Dry run: nothing paid. Re-run with --pay (or X402_PAY=1) to check the domains "
