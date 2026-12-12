@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-12-12)
 
 - A 402 with an `assetTransferMethod` other than `eip3009`, or a `maxTimeoutSeconds` outside 1..300, is refused before signing.
 
