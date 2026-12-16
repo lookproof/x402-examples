@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (2026-12-16)
+
+- `dkim_discover` says it tries 34 common selectors, not 31: the API added `ctct1`, `ctct2` (Constant Contact) and `cm` (Campaign Monitor) on 2026-12-13. Same text as the hosted server.
+
 ## 0.4.1 (2026-12-12)
 
 - A 402 with an `assetTransferMethod` other than `eip3009`, or a `maxTimeoutSeconds` outside 1..300, is refused before signing.

@@ -356,7 +356,7 @@ async def dkim(domain: str, selector: str) -> dict:
     return await call("GET", "/v1/mail/dkim", 0.01, {"domain": domain, "selector": selector})
 
 
-@paid(0.02, "Use when the user asks whether a domain has DKIM but no selector is known. Tries 31 common "
+@paid(0.02, "Use when the user asks whether a domain has DKIM but no selector is known. Tries 34 common "
             "selectors and returns each key found with type, size and flags. None found is a hint, not proof "
             "that DKIM is missing. Ex: 'Does example.com use DKIM?'.")
 async def dkim_discover(domain: str) -> dict:
